@@ -30,6 +30,12 @@ jobs:
       - name: Conceder permissão de execução ao Gradle Wrapper
         run: chmod +x gradlew
 
+      - name: Gerar debug.keystore temporário para CI (se ausente)
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Compilar APK de Debug
         run: ./gradlew assembleDebug --stacktrace
 
