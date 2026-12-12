@@ -758,7 +758,7 @@ object OnDemandLinkRenewer {
             allowFileAccess = true
             useWideViewPort = true
             loadWithOverviewMode = true
-            mediaPlaybackRequiresUserGesture = false
+            mediaPlaybackRequiresUserGesture = true
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
@@ -829,6 +829,16 @@ object OnDemandLinkRenewer {
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     val reqUrl = request?.url?.toString()?.trim().orEmpty()
+                    if (request?.isForMainFrame == false && isSilentBlockedMediaUrl(reqUrl)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "UTF-8",
+                            204,
+                            "No Content",
+                            mapOf("Cache-Control" to "no-store"),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
                     if (shouldHop &&
                         request?.isForMainFrame == true &&
                         !hasOriginHopped.get() &&
@@ -886,11 +896,13 @@ object OnDemandLinkRenewer {
                         view?.stopLoading()
                         if (currentPageUrl.isNotBlank() && view?.url != currentPageUrl) view?.loadUrl(currentPageUrl)
                     }
+                    view?.evaluateJavascript(SILENCE_MEDIA_JS, null)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     val safeUrl = url.orEmpty()
+                    view?.evaluateJavascript(SILENCE_MEDIA_JS, null)
                     if (shouldHop &&
                         !hasOriginHopped.get() &&
                         safeUrl.trimEnd('/').equals(normalizedOrigin, ignoreCase = true)
@@ -1714,6 +1726,69 @@ object OnDemandLinkRenewer {
                 }
             }
             return '';
+        })();
+    """.trimIndent()
+
+    private fun isSilentBlockedMediaUrl(url: String): Boolean {
+        val clean = url.substringBefore('?').substringBefore('#').lowercase()
+        if (clean.endsWith(".pkg")) return false
+        return clean.endsWith(".mp3") ||
+            clean.endsWith(".mp4") ||
+            clean.endsWith(".webm") ||
+            clean.endsWith(".ogg") ||
+            clean.endsWith(".wav") ||
+            clean.endsWith(".m4a") ||
+            clean.endsWith(".aac") ||
+            clean.endsWith(".flac") ||
+            clean.endsWith(".m3u8") ||
+            clean.endsWith(".ts")
+    }
+
+    private val SILENCE_MEDIA_JS = """
+        (function() {
+            try {
+                const silenceEl = function(el) {
+                    if (!el) return;
+                    try { el.muted = true; } catch (e) {}
+                    try { el.volume = 0; } catch (e) {}
+                    try { el.autoplay = false; } catch (e) {}
+                    try { if (typeof el.pause === 'function') el.pause(); } catch (e) {}
+                };
+                document.querySelectorAll('audio, video').forEach(silenceEl);
+                if (!window.__gtAudioSilenced) {
+                    window.__gtAudioSilenced = true;
+                    if (window.HTMLMediaElement && HTMLMediaElement.prototype) {
+                        HTMLMediaElement.prototype.play = function() {
+                            silenceEl(this);
+                            return Promise.resolve();
+                        };
+                    }
+                    window.Audio = function() {
+                        return { play: function() { return Promise.resolve(); }, pause: function() {}, muted: true, volume: 0 };
+                    };
+                    const NoopCtx = function() {
+                        return {
+                            state: 'suspended',
+                            destination: {},
+                            createGain: function() { return { gain: { value: 0 }, connect: function() {} }; },
+                            createOscillator: function() { return { connect: function() {}, start: function() {}, stop: function() {} }; },
+                            resume: function() { return Promise.resolve(); },
+                            suspend: function() { return Promise.resolve(); },
+                            close: function() { return Promise.resolve(); }
+                        };
+                    };
+                    if (window.AudioContext) window.AudioContext = NoopCtx;
+                    if (window.webkitAudioContext) window.webkitAudioContext = NoopCtx;
+                    const origCreate = document.createElement.bind(document);
+                    document.createElement = function(tag) {
+                        const el = origCreate(tag);
+                        if (String(tag || '').toLowerCase() === 'audio' || String(tag || '').toLowerCase() === 'video') {
+                            silenceEl(el);
+                        }
+                        return el;
+                    };
+                }
+            } catch (e) {}
         })();
     """.trimIndent()
 
