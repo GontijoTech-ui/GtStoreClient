@@ -213,19 +213,21 @@ class PackageInjectionEngine(
         val iconBytes = resolveIconBytes(input.iconUrl.trim())
 
         var activePkgUrl = if (rawPkgUrl.isNotBlank()) normalizePkgUrl(rawPkgUrl) else ""
+        val initialReferer = if (activePkgUrl.isNotBlank()) deriveRefererForUrl(activePkgUrl, activePkgUrl) else ""
         var tls12Probe: ProbeResult? = if (activePkgUrl.isNotBlank() && !input.forceProxy) {
-            probeUrl(tls12ProbeClient, activePkgUrl, PS4_USER_AGENT)
+            probeUrl(tls12ProbeClient, activePkgUrl, PS4_USER_AGENT, initialReferer)
         } else {
             null
         }
         var fullProbe: ProbeResult? = if (activePkgUrl.isNotBlank() && (input.forceProxy || tls12Probe?.success != true)) {
-            probeUrl(fullTlsProbeClient, activePkgUrl, OnDemandLinkRenewer.activeWebViewUserAgent)
+            probeUrl(fullTlsProbeClient, activePkgUrl, OnDemandLinkRenewer.activeWebViewUserAgent, initialReferer)
         } else {
             null
         }
 
         var renewed = false
         var renewedHost = ""
+        var renewedReferer = ""
         val currentWorks = (tls12Probe?.success == true) || (fullProbe?.success == true)
 
         if (!currentWorks) {
@@ -250,10 +252,17 @@ class PackageInjectionEngine(
                     renewed = true
                     renewedHost = renewRes.hostUsed
                     activePkgUrl = normalizePkgUrl(renewRes.newUrl)
+                    renewedReferer = renewRes.refererUrl.ifBlank {
+                        deriveRefererForUrl(activePkgUrl, activePkgUrl, renewedHost)
+                    }
                     fileLog("Link renovado com sucesso via $renewedHost: $activePkgUrl")
-                    tls12Probe = if (!input.forceProxy) probeUrl(tls12ProbeClient, activePkgUrl, PS4_USER_AGENT) else null
+                    tls12Probe = if (!input.forceProxy) {
+                        probeUrl(tls12ProbeClient, activePkgUrl, PS4_USER_AGENT, renewedReferer)
+                    } else {
+                        null
+                    }
                     fullProbe = if (input.forceProxy || tls12Probe?.success != true) {
-                        probeUrl(fullTlsProbeClient, activePkgUrl, OnDemandLinkRenewer.activeWebViewUserAgent)
+                        probeUrl(fullTlsProbeClient, activePkgUrl, OnDemandLinkRenewer.activeWebViewUserAgent, renewedReferer)
                     } else {
                         null
                     }
@@ -300,12 +309,15 @@ class PackageInjectionEngine(
             fileLog("Envio DIRETO (9090): ${decision.reason} | URL: $targetDownloadUrl")
         } else {
             usedMethod = "LOCAL_PROXY_PAYLOAD"
+            val effectiveReferer = renewedReferer.ifBlank {
+                deriveRefererForUrl(activePkgUrl, decision.resolvedRemoteUrl, renewedHost)
+            }
             LocalStreamRegistry.putEntry(
                 normalizedCatalogIndex,
                 LocalStreamRegistry.StreamEntry(
                     remoteUrl = decision.resolvedRemoteUrl,
                     originPkgUrl = activePkgUrl,
-                    refererUrl = deriveRefererForUrl(activePkgUrl, decision.resolvedRemoteUrl)
+                    refererUrl = effectiveReferer
                 )
             )
             fileLog("Envio via PROXY LOCAL: ${decision.reason} | Stream: $targetDownloadUrl -> ${decision.resolvedRemoteUrl}")
@@ -408,13 +420,21 @@ class PackageInjectionEngine(
             .isNullOrBlank()
     }
 
-    private fun probeUrl(client: OkHttpClient, url: String, userAgent: String): ProbeResult {
+    private fun probeUrl(
+        client: OkHttpClient,
+        url: String,
+        userAgent: String,
+        refererUrl: String = ""
+    ): ProbeResult {
         return try {
             val rangeReqBuilder = Request.Builder()
                 .url(url)
                 .get()
                 .addHeader("Range", "bytes=0-0")
                 .addHeader("User-Agent", userAgent)
+            if (refererUrl.isNotBlank()) {
+                rangeReqBuilder.addHeader("Referer", refererUrl)
+            }
             attachStoredCookies(rangeReqBuilder, url)
 
             var needsHeadFallback = false
@@ -434,6 +454,9 @@ class PackageInjectionEngine(
                 .url(url)
                 .head()
                 .addHeader("User-Agent", userAgent)
+            if (refererUrl.isNotBlank()) {
+                headReqBuilder.addHeader("Referer", refererUrl)
+            }
             attachStoredCookies(headReqBuilder, url)
 
             client.newCall(headReqBuilder.build()).execute().use { headResp ->
@@ -638,15 +661,24 @@ class PackageInjectionEngine(
         }
     }
 
-    private fun deriveRefererForUrl(originPkgUrl: String, resolvedUrl: String): String {
+    private fun deriveRefererForUrl(
+        originPkgUrl: String,
+        resolvedUrl: String,
+        hostHint: String = ""
+    ): String {
         val candidate = originPkgUrl.ifBlank { resolvedUrl }
-        val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return ""
-        val host = uri.host?.lowercase().orEmpty()
+        val host = runCatching { Uri.parse(candidate).host?.lowercase() }.getOrNull().orEmpty()
+        val resolvedHost = runCatching { Uri.parse(resolvedUrl).host?.lowercase() }.getOrNull().orEmpty()
+        val combined = "$host $resolvedHost".trim()
         return when {
-            host.contains("akirabox") -> "https://akirabox.com/"
-            host.contains("filekeeper") -> "https://filekeeper.net/"
-            host.contains("vikingfile") || host.contains("vik1ngf1le") -> "https://vikingfile.com/"
-            host.contains("mocha") || host.contains("zeppla") -> "https://mocha.my/"
+            combined.contains("akirabox") -> "https://akirabox.com/"
+            combined.contains("filekeeper") -> "https://filekeeper.net/"
+            combined.contains("vikingfile") || combined.contains("vik1ngf1le") -> "https://vikingfile.com/"
+            combined.contains("mocha") || combined.contains("matchaup") || combined.contains("zeppla") -> "https://mocha.my/"
+            hostHint.contains("akira", ignoreCase = true) -> "https://akirabox.com/"
+            hostHint.contains("filekeeper", ignoreCase = true) -> "https://filekeeper.net/"
+            hostHint.contains("viking", ignoreCase = true) -> "https://vikingfile.com/"
+            hostHint.contains("mocha", ignoreCase = true) -> "https://mocha.my/"
             else -> ""
         }
     }

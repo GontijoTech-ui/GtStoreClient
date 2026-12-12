@@ -85,6 +85,7 @@ object OnDemandLinkRenewer {
         val newUrl: String = "",
         val hostUsed: String = "",
         val detectedFileName: String = "",
+        val refererUrl: String = "",
         val error: String = ""
     )
 
@@ -958,7 +959,7 @@ object OnDemandLinkRenewer {
             val outcome = if (outcomeDeferred.isCompleted) outcomeDeferred.await() else null
             return@withContext finalizeOutcome(
                 outcome = outcome,
-                refererUrl = if (blockSuperPsx) "" else currentPageUrl,
+                refererUrl = currentPageUrl.takeUnless { it.contains("superpsx", ignoreCase = true) }.orEmpty(),
                 hostUsed = hostLabel,
                 fallbackName = fallbackName
             )
@@ -1304,7 +1305,8 @@ object OnDemandLinkRenewer {
                         success = true,
                         newUrl = resolvedUrl,
                         hostUsed = hostUsed,
-                        detectedFileName = fileName
+                        detectedFileName = fileName,
+                        refererUrl = refererUrl
                     )
                 }
             }
@@ -1322,7 +1324,7 @@ object OnDemandLinkRenewer {
                         connectTimeout = 8_000
                         readTimeout = 8_000
                         requestMethod = "GET"
-                        setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+                        setRequestProperty("User-Agent", activeWebViewUserAgent)
                         setRequestProperty("Range", "bytes=0-0")
                         if (referer.isNotBlank()) setRequestProperty("Referer", referer)
                         runCatching { CookieManager.getInstance().getCookie(current) }

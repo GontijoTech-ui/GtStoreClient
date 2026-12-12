@@ -1,0 +1,158 @@
+[2026-12-12 16:24:24.115] [GTStore-Log] === INÍCIO DA SESSÃO GTSTORE CLIENTE | Android 17 (SDK 37) ===
+[2026-12-12 16:24:24.120] [GTStore-Service] Servidor local ativo na porta 8080
+[2026-12-12 16:24:56.610] [GTStore-Bridge] ========================================
+[2026-12-12 16:24:56.615] [GTStore-Bridge] INÍCIO DA SOLICITAÇÃO DE INJEÇÃO [553] | 7th Sector
+[2026-12-12 16:24:57.806] [GTStore-Bridge] WARN: Link atual falhou ou está vazio (TLS1.2=HTTP 200 (text/html; charset=utf-8), Full=HTTP 200 (text/html; charset=utf-8)). Tentando renovar via sourceUrl...
+[2026-12-12 16:24:57.810] [GTStore-Renewer] Renovando sob demanda [#553] | origem=https://superpsx.com/dll-7thstrps4/ | tipo=GAME | arquivo=[SuperPSX]-7th.Sector_CUSA15841_v1.00_[6.72]-PS4.pkg
+[2026-12-12 16:24:59.458] [GTStore-Renewer] Extraídas 3 entradas de arquivo da página https://www.superpsx.com/dll-7thstrps4/#
+[2026-12-12 16:24:59.461] [GTStore-Renewer] 3 linha(s) encontrada(s). Melhor: 'Game' (CUSA15841 – EUR)
+[2026-12-12 16:24:59.463] [GTStore-Renewer] Tentando AkiraBox: https://akirabox.com/7d5GLvOqQ3xR/file
+[2026-12-12 16:25:03.249] [GTStore-Bridge] Link renovado com sucesso via AkiraBox: https://akirabox.com/download/e1.c9jGOBCkkdRqo6qWA2J0kWWbNUHvddQioY0CvnMt7SmpNLm3T8SX5LJlO50QbNjdGubI_HIufW9DTeyDioABAr1eSu7pR_XA1C_q1mjvMEgJBIydYOzNGOAISJoRu82v7kZD2_2DJY_iKsfuaSAunzgmQGvZupONFV94DRMLbInF2F9-mS520Adp4dnVUUPGnx012b1s2rCeBJe25ZeZ7kYcA1DqxSiuvkUlmgKBH0aXoLI1oKtkDmbdog_rlvrk4SWnMtHTEAqQnfA9yRuK84ekXKzqUPYgiFYAkLvz4IJvWOqyQYgf6UxwN_qAoYrmYDGSMRRvdfLPwcxHZ7aKt280Zpwu0J9HR5zWGjSDe5kYDudrEmKMJUjoHcIHf6S9GRntH4-akXiCa-JxenE1odz282PDfwvfqpmFLe4phIgi/%5BSuperPSX%5D-7th.Sector_CUSA15841_v1.00_%5B6.72%5D-PS4.pkg
+[2026-12-12 16:25:03.625] [GTStore-Renewer] Firebase PATCH /packages/553 atualizado com o novo link.
+[2026-12-12 16:25:04.002] [GTStore-Bridge] Envio via PROXY LOCAL: URL contém caracteres especiais incompatíveis com o BGFT | Stream: http://192.168.1.12:8080/stream/553.pkg -> https://eeur1.akirabox.com/uploads/users/Q2WVGrBgGkx7/coRctGX1voRHNJ0Qede-%5BSuperPSX%5D-7th.Sector_CUSA15841_v1.00_%5B6.72%5D-PS4.pkg?access=1797189902909.bP3UunqwD_Pfzfa74OM8lbA50fiLN24z_DK5B04Rppg
+[2026-12-12 16:25:04.008] [GTStore-Payload] ========================================
+[2026-12-12 16:25:04.010] [GTStore-Payload] INÍCIO DA INJEÇÃO DE PAYLOAD
+[2026-12-12 16:25:04.012] [GTStore-Payload] PS4       : 192.168.1.13
+[2026-12-12 16:25:04.013] [GTStore-Payload] Android   : 192.168.1.12
+[2026-12-12 16:25:04.015] [GTStore-Payload] Download  : http://192.168.1.12:8080/stream/553.pkg
+[2026-12-12 16:25:04.016] [GTStore-Payload] Título    : 7th Sector
+[2026-12-12 16:25:04.018] [GTStore-Payload] ContentID : EP1661-CUSA15841_00-SYPS47THSECTOR00
+[2026-12-12 16:25:04.019] [GTStore-Payload] Categoria : PS4GD
+[2026-12-12 16:25:04.021] [GTStore-Payload] Tamanho   : 487653376
+[2026-12-12 16:25:04.023] [GTStore-Payload] ========================================
+[2026-12-12 16:25:04.024] [GTStore-Payload] Carregando payload...
+[2026-12-12 16:25:04.030] [GTStore-Payload] Socket de callback aberto: 192.168.1.12:39953
+[2026-12-12 16:25:04.032] [GTStore-Payload] Payload patcheada com sucesso.
+[2026-12-12 16:25:04.038] [GTStore-Payload] Aguardando callback do PS4 (Timeout de 15s)...
+[2026-12-12 16:25:04.092] [GTStore-Payload] CALLBACK RECEBIDO DO PS4! IP: 192.168.1.13
+[2026-12-12 16:25:04.097] [GTStore-Payload] Enviando metadados de instalação (9290 bytes) ao PS4...
+[2026-12-12 16:25:04.100] [GTStore-Payload] Metadados enviados com sucesso.
+[2026-12-12 16:25:04.103] [GTStore-Payload] ========================================
+[2026-12-12 16:25:04.105] [GTStore-Payload] INJEÇÃO E INSTALAÇÃO CONCLUÍDAS!
+[2026-12-12 16:25:04.107] [GTStore-Payload] ========================================
+[2026-12-12 16:25:04.109] [GTStore-Bridge] Fim do processo de injeção. Sucesso=true | Método=LOCAL_PROXY_PAYLOAD
+[2026-12-12 16:25:04.111] [GTStore-Bridge] ========================================
+[2026-12-12 16:25:04.117] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=null
+[2026-12-12 16:25:04.454] [GTStore-Bridge] Stream OK [553] -> HTTP 200 (out=200) | len=487653376 | type=application/octet-stream | range=null
+[2026-12-12 16:25:04.875] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=null
+[2026-12-12 16:25:05.142] [GTStore-Bridge] Stream OK [553] -> HTTP 200 (out=200) | len=487653376 | type=application/octet-stream | range=null
+[2026-12-12 16:25:05.476] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=null
+[2026-12-12 16:25:05.771] [GTStore-Bridge] Stream OK [553] -> HTTP 200 (out=200) | len=487653376 | type=application/octet-stream | range=null
+[2026-12-12 16:25:06.090] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=12768-
+[2026-12-12 16:25:06.387] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=487640608 | type=application/octet-stream | range=bytes 12768-487653375/487653376
+[2026-12-12 16:25:06.736] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=65536-7864319
+[2026-12-12 16:25:07.056] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=7798784 | type=application/octet-stream | range=bytes 65536-7864319/487653376
+[2026-12-12 16:25:15.575] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=7864320-24641535
+[2026-12-12 16:25:15.584] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=24641536-41418751
+[2026-12-12 16:25:15.839] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 7864320-24641535/487653376
+[2026-12-12 16:25:15.897] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 24641536-41418751/487653376
+[2026-12-12 16:25:31.080] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=41418752-58195967
+[2026-12-12 16:25:31.314] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=58195968-74973183
+[2026-12-12 16:25:31.355] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 41418752-58195967/487653376
+[2026-12-12 16:25:31.614] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 58195968-74973183/487653376
+[2026-12-12 16:25:47.231] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=74973184-91750399
+[2026-12-12 16:25:47.505] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 74973184-91750399/487653376
+[2026-12-12 16:25:47.861] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=91750400-108527615
+[2026-12-12 16:25:48.132] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 91750400-108527615/487653376
+[2026-12-12 16:26:02.446] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=108527616-125304831
+[2026-12-12 16:26:02.714] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 108527616-125304831/487653376
+[2026-12-12 16:26:04.623] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=125304832-142082047
+[2026-12-12 16:26:04.898] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 125304832-142082047/487653376
+[2026-12-12 16:26:38.757] [GTStore-Service] Servidor local ativo na porta 8080
+[2026-12-12 16:27:11.628] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=117374976-125304831
+[2026-12-12 16:27:12.673] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=7929856 | type=application/octet-stream | range=bytes 117374976-125304831/487653376
+[2026-12-12 16:27:20.128] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=131465216-148242431
+[2026-12-12 16:27:20.139] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=148242432-165019647
+[2026-12-12 16:27:20.431] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 131465216-148242431/487653376
+[2026-12-12 16:27:20.438] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 148242432-165019647/487653376
+[2026-12-12 16:27:37.327] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=165019648-181796863
+[2026-12-12 16:27:37.604] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 165019648-181796863/487653376
+[2026-12-12 16:27:38.911] [GTStore-Bridge] Requisição de Stream da PS4 [553] | Method=GET | Range=bytes=181796864-198574079
+[2026-12-12 16:27:39.195] [GTStore-Bridge] Stream OK [553] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 181796864-198574079/487653376
+[2026-12-12 16:28:05.797] [GTStore-Bridge] ========================================
+[2026-12-12 16:28:05.805] [GTStore-Bridge] INÍCIO DA SOLICITAÇÃO DE INJEÇÃO [3] | Bloodborne™
+[2026-12-12 16:28:06.311] [GTStore-Bridge] WARN: Link atual falhou ou está vazio (TLS1.2=HTTP 403 (text/html;charset=utf-8), Full=HTTP 403 (text/html;charset=utf-8)). Tentando renovar via sourceUrl...
+[2026-12-12 16:28:06.316] [GTStore-Renewer] Renovando sob demanda [#3] | origem=https://superpsx.com/dll-ps4bb/ | tipo=GAME | arquivo=[SPSX]-Bloodborne.Complete.Edition-CUSA00900-USA-Game-PS4.pkg
+[2026-12-12 16:28:08.813] [GTStore-Renewer] Extraídas 11 entradas de arquivo da página https://www.superpsx.com/dll-ps4bb/#
+[2026-12-12 16:28:08.822] [GTStore-Renewer] 11 linha(s) encontrada(s). Melhor: 'Game' (CUSA00900 – USA)
+[2026-12-12 16:28:08.826] [GTStore-Renewer] Tentando Filekeeper: https://filekeeper.net/z913zo0sxl2n/%5BSPSX%5D-Bloodborne.Complete.Edition-CUSA00900-USA-Game-PS4.pkg
+[2026-12-12 16:28:12.653] [GTStore-Renewer] Filekeeper HTTP direto OK: https://edge01.fetchio.cc/f/j974CvvJb3EFHa_LkHxUOdqg9cltPioZ1XaNcnrwKcdHPye7wX0w7hD_Ko0Y2z77-lSIW5n0w2SygpXbsYvnGX0gfznaZP5sgLoVK6MGje3UwIqJj5O1ncE_YwxfUYdY2grF4ZXRdy1m4A17xuBgGEHP3Zr4ExK_KSxEVz8raNOJKbMIoAAeaEeZy9_D7EugefzfMhvx9iqJYGeI8jlu8V0Omva42mtWCjgggXgUm5czsNtCn1CYNHtKGXosevtaJcKe3JIiKLNFb41Our6kLa_SbTRsDPCKHRyz7chvO0pIljXC9ddLtJVclmP7ygdPqSxqg17_bNkSg3e_WBL90hMDEIP5ws12UYKUpmCWw2QROH5rWRMn0nxZ2xRRyTo30EX950TjxWSeGpN4krQVPDG_Ep6flJ1Snnz7ultbZDlB3aKNoXqWEFwG730kwaEGggxCLgHvnrO-gfduce3t4NnTre7WxXgigqy1PgaU74uY2sqRVRfw5SOl-IawNFJixBvN1eddGnMG29DhF5zf9SMO4GR6DX_J0XRkzo2cBvumKOngF6RpaxXZpVnpyZhqSDZ4HHYettGEOwMnd7kOU-NW_LSQao4IwE8VwG_Wgm7X3LFsvX1SjK3DQdRN6Rzi-u3VmzcprkzSjfMiF1zc5f3Omqgf05F1hKmx_07Ztkk?sig=iJa_74B5CzH1USS_MbNU_nEUi9rcLuBLIDOIDdGkvxk&v=2&sp=0&cn=0&ex=1797218891&im=all&sig2=q9YPH3uFgZbuS_wjxpbFEXgYY4pRGi587fBEZWkRWuU
+[2026-12-12 16:28:12.664] [GTStore-Bridge] Link renovado com sucesso via Filekeeper: https://edge01.fetchio.cc/f/j974CvvJb3EFHa_LkHxUOdqg9cltPioZ1XaNcnrwKcdHPye7wX0w7hD_Ko0Y2z77-lSIW5n0w2SygpXbsYvnGX0gfznaZP5sgLoVK6MGje3UwIqJj5O1ncE_YwxfUYdY2grF4ZXRdy1m4A17xuBgGEHP3Zr4ExK_KSxEVz8raNOJKbMIoAAeaEeZy9_D7EugefzfMhvx9iqJYGeI8jlu8V0Omva42mtWCjgggXgUm5czsNtCn1CYNHtKGXosevtaJcKe3JIiKLNFb41Our6kLa_SbTRsDPCKHRyz7chvO0pIljXC9ddLtJVclmP7ygdPqSxqg17_bNkSg3e_WBL90hMDEIP5ws12UYKUpmCWw2QROH5rWRMn0nxZ2xRRyTo30EX950TjxWSeGpN4krQVPDG_Ep6flJ1Snnz7ultbZDlB3aKNoXqWEFwG730kwaEGggxCLgHvnrO-gfduce3t4NnTre7WxXgigqy1PgaU74uY2sqRVRfw5SOl-IawNFJixBvN1eddGnMG29DhF5zf9SMO4GR6DX_J0XRkzo2cBvumKOngF6RpaxXZpVnpyZhqSDZ4HHYettGEOwMnd7kOU-NW_LSQao4IwE8VwG_Wgm7X3LFsvX1SjK3DQdRN6Rzi-u3VmzcprkzSjfMiF1zc5f3Omqgf05F1hKmx_07Ztkk?sig=iJa_74B5CzH1USS_MbNU_nEUi9rcLuBLIDOIDdGkvxk&v=2&sp=0&cn=0&ex=1797218891&im=all&sig2=q9YPH3uFgZbuS_wjxpbFEXgYY4pRGi587fBEZWkRWuU
+[2026-12-12 16:28:13.165] [GTStore-Renewer] Firebase PATCH /packages/3 atualizado com o novo link.
+[2026-12-12 16:28:13.477] [GTStore-Bridge] Envio via PROXY LOCAL: URL excede limite BGFT (843 > 220 chars) | Stream: http://192.168.1.12:8080/stream/3.pkg -> https://edge01.fetchio.cc/f/j974CvvJb3EFHa_LkHxUOdqg9cltPioZ1XaNcnrwKcdHPye7wX0w7hD_Ko0Y2z77-lSIW5n0w2SygpXbsYvnGX0gfznaZP5sgLoVK6MGje3UwIqJj5O1ncE_YwxfUYdY2grF4ZXRdy1m4A17xuBgGEHP3Zr4ExK_KSxEVz8raNOJKbMIoAAeaEeZy9_D7EugefzfMhvx9iqJYGeI8jlu8V0Omva42mtWCjgggXgUm5czsNtCn1CYNHtKGXosevtaJcKe3JIiKLNFb41Our6kLa_SbTRsDPCKHRyz7chvO0pIljXC9ddLtJVclmP7ygdPqSxqg17_bNkSg3e_WBL90hMDEIP5ws12UYKUpmCWw2QROH5rWRMn0nxZ2xRRyTo30EX950TjxWSeGpN4krQVPDG_Ep6flJ1Snnz7ultbZDlB3aKNoXqWEFwG730kwaEGggxCLgHvnrO-gfduce3t4NnTre7WxXgigqy1PgaU74uY2sqRVRfw5SOl-IawNFJixBvN1eddGnMG29DhF5zf9SMO4GR6DX_J0XRkzo2cBvumKOngF6RpaxXZpVnpyZhqSDZ4HHYettGEOwMnd7kOU-NW_LSQao4IwE8VwG_Wgm7X3LFsvX1SjK3DQdRN6Rzi-u3VmzcprkzSjfMiF1zc5f3Omqgf05F1hKmx_07Ztkk?sig=iJa_74B5CzH1USS_MbNU_nEUi9rcLuBLIDOIDdGkvxk&v=2&sp=0&cn=0&ex=1797218891&im=all&sig2=q9YPH3uFgZbuS_wjxpbFEXgYY4pRGi587fBEZWkRWuU
+[2026-12-12 16:28:13.481] [GTStore-Payload] ========================================
+[2026-12-12 16:28:13.483] [GTStore-Payload] INÍCIO DA INJEÇÃO DE PAYLOAD
+[2026-12-12 16:28:13.485] [GTStore-Payload] PS4       : 192.168.1.13
+[2026-12-12 16:28:13.486] [GTStore-Payload] Android   : 192.168.1.12
+[2026-12-12 16:28:13.487] [GTStore-Payload] Download  : http://192.168.1.12:8080/stream/3.pkg
+[2026-12-12 16:28:13.489] [GTStore-Payload] Título    : Bloodborne™
+[2026-12-12 16:28:13.490] [GTStore-Payload] ContentID : UP9000-CUSA00900_00-BLOODBORNE000000
+[2026-12-12 16:28:13.491] [GTStore-Payload] Categoria : PS4GD
+[2026-12-12 16:28:13.493] [GTStore-Payload] Tamanho   : 26368475136
+[2026-12-12 16:28:13.494] [GTStore-Payload] ========================================
+[2026-12-12 16:28:13.495] [GTStore-Payload] Carregando payload...
+[2026-12-12 16:28:13.502] [GTStore-Payload] Socket de callback aberto: 192.168.1.12:42231
+[2026-12-12 16:28:13.503] [GTStore-Payload] Payload patcheada com sucesso.
+[2026-12-12 16:28:13.510] [GTStore-Payload] Aguardando callback do PS4 (Timeout de 15s)...
+[2026-12-12 16:28:13.556] [GTStore-Payload] CALLBACK RECEBIDO DO PS4! IP: 192.168.1.13
+[2026-12-12 16:28:13.561] [GTStore-Payload] Enviando metadados de instalação (9892 bytes) ao PS4...
+[2026-12-12 16:28:13.563] [GTStore-Payload] Metadados enviados com sucesso.
+[2026-12-12 16:28:13.565] [GTStore-Payload] ========================================
+[2026-12-12 16:28:13.567] [GTStore-Payload] INJEÇÃO E INSTALAÇÃO CONCLUÍDAS!
+[2026-12-12 16:28:13.569] [GTStore-Payload] ========================================
+[2026-12-12 16:28:13.570] [GTStore-Bridge] Fim do processo de injeção. Sucesso=true | Método=LOCAL_PROXY_PAYLOAD
+[2026-12-12 16:28:13.572] [GTStore-Bridge] ========================================
+[2026-12-12 16:28:13.577] [GTStore-Bridge] Requisição de Stream da PS4 [3] | Method=GET | Range=null
+[2026-12-12 16:28:14.397] [GTStore-Bridge] Stream OK [3] -> HTTP 200 (out=200) | len=26368475136 | type=application/octet-stream | range=null
+[2026-12-12 16:28:14.729] [GTStore-Bridge] Requisição de Stream da PS4 [3] | Method=GET | Range=null
+[2026-12-12 16:28:15.523] [GTStore-Bridge] Stream OK [3] -> HTTP 200 (out=200) | len=26368475136 | type=application/octet-stream | range=null
+[2026-12-12 16:28:15.810] [GTStore-Bridge] Requisição de Stream da PS4 [3] | Method=GET | Range=null
+[2026-12-12 16:28:16.545] [GTStore-Bridge] Stream OK [3] -> HTTP 200 (out=200) | len=26368475136 | type=application/octet-stream | range=null
+[2026-12-12 16:28:16.826] [GTStore-Bridge] Requisição de Stream da PS4 [3] | Method=GET | Range=bytes=12624-
+[2026-12-12 16:28:17.469] [GTStore-Bridge] Stream OK [3] -> HTTP 206 (out=206) | len=26368462512 | type=application/octet-stream | range=bytes 12624-26368475135/26368475136
+[2026-12-12 16:28:19.667] [GTStore-Bridge] Requisição de Stream da PS4 [3] | Method=GET | Range=bytes=65536-12058623
+[2026-12-12 16:28:20.235] [GTStore-Bridge] Stream OK [3] -> HTTP 206 (out=206) | len=11993088 | type=application/octet-stream | range=bytes 65536-12058623/26368475136
+[2026-12-12 16:28:42.356] [GTStore-Bridge] ========================================
+[2026-12-12 16:28:42.361] [GTStore-Bridge] INÍCIO DA SOLICITAÇÃO DE INJEÇÃO [8] | Ghost of Tsushima
+[2026-12-12 16:28:43.638] [GTStore-Bridge] WARN: Link atual falhou ou está vazio (TLS1.2=HTTP 200 (text/html; charset=utf-8), Full=HTTP 200 (text/html; charset=utf-8)). Tentando renovar via sourceUrl...
+[2026-12-12 16:28:43.644] [GTStore-Renewer] Renovando sob demanda [#8] | origem=https://superpsx.com/dll-gotdcps4/ | tipo=GAME | arquivo=[SuperPSX.com]-Ghost.of.Tsushima.Directors.Cut-CUSA11456-USA-Game-(v2.18)-CyB1K.pkg
+[2026-12-12 16:28:45.032] [GTStore-Renewer] Extraídas 6 entradas de arquivo da página https://www.superpsx.com/dll-gotdcps4/#
+[2026-12-12 16:28:45.036] [GTStore-Renewer] 6 linha(s) encontrada(s). Melhor: 'Game' (CUSA11456 – USA (v2.18))
+[2026-12-12 16:28:45.038] [GTStore-Renewer] Tentando AkiraBox: https://akirabox.com/RMKGJk5J1m1o/file
+[2026-12-12 16:28:48.303] [GTStore-Bridge] Link renovado com sucesso via AkiraBox: https://akirabox.com/download/e1.mqqjnWDh7RA0xehqSRkuAscGFCWVVmzHwTksjO_EhBc4LjzABAooKniRk42wVHfe_D3fR-vYmMDObjmgCeIQmHGGNqCJp5ulc3vRTw5P7FPzVY6QnJ_l-IF4OAswUJz0u7fYPCmUNHNiFBOncevf81rO3MMQ-wfbHkBiCafJ4_n0m9L8c2B6igjKU00jYe_KTXQUxMMuW95QxrKAlHkDuq-WGuwrsPIxWrcVlTBJYtmCas0wg5d0xZHHG9reuitcoueYtZNayoQNVAxedYLaxxCK0GlkjFilcCuCA2ywVV7wJt7w8g6KGkaT6Igz_-P1lYP_VeKIAtb3nUdgX09tr8Apn9hBH0z40dHmx2Y0F2jp9WwfdNXf1fLOCNXKOb7vjovxm6jFQeP4rJwE8MNXm02Ol6v8oUCqTo0GENQ4q1VOuPBscuXdCdUKXY4uemwsEVGASRtXaHSw4P5-76Y/%5BSuperPSX.com%5D-Ghost.of.Tsushima.Directors.Cut-CUSA11456-USA-Game-%28v2.18%29-CyB1K.pkg
+[2026-12-12 16:28:48.492] [GTStore-Renewer] Firebase PATCH /packages/8 atualizado com o novo link.
+[2026-12-12 16:28:48.979] [GTStore-Bridge] Envio via PROXY LOCAL: URL excede limite BGFT (228 > 220 chars) | Stream: http://192.168.1.12:8080/stream/8.pkg -> https://us1.akirabox.com/uploads/users/Q2WVGrBgGkx7/corx1niqudcX9RGbOde-%5BSuperPSX.com%5D-Ghost.of.Tsushima.Directors.Cut-CUSA11456-USA-Game-%28v2.18%29-CyB1K.pkg?access=1797190127947.tpXVuq2zxOVsFF9TI2fmco7pga9zCvm07FWb4qiNJOU
+[2026-12-12 16:28:48.983] [GTStore-Payload] ========================================
+[2026-12-12 16:28:48.986] [GTStore-Payload] INÍCIO DA INJEÇÃO DE PAYLOAD
+[2026-12-12 16:28:48.988] [GTStore-Payload] PS4       : 192.168.1.13
+[2026-12-12 16:28:48.989] [GTStore-Payload] Android   : 192.168.1.12
+[2026-12-12 16:28:48.990] [GTStore-Payload] Download  : http://192.168.1.12:8080/stream/8.pkg
+[2026-12-12 16:28:48.992] [GTStore-Payload] Título    : Ghost of Tsushima
+[2026-12-12 16:28:48.995] [GTStore-Payload] ContentID : UP9000-CUSA11456_00-GHOSTSHIP0000000
+[2026-12-12 16:28:48.996] [GTStore-Payload] Categoria : PS4GD
+[2026-12-12 16:28:48.998] [GTStore-Payload] Tamanho   : 44048515072
+[2026-12-12 16:28:48.999] [GTStore-Payload] ========================================
+[2026-12-12 16:28:49.000] [GTStore-Payload] Carregando payload...
+[2026-12-12 16:28:49.006] [GTStore-Payload] Socket de callback aberto: 192.168.1.12:46519
+[2026-12-12 16:28:49.008] [GTStore-Payload] Payload patcheada com sucesso.
+[2026-12-12 16:28:49.017] [GTStore-Payload] Aguardando callback do PS4 (Timeout de 15s)...
+[2026-12-12 16:28:49.069] [GTStore-Payload] CALLBACK RECEBIDO DO PS4! IP: 192.168.1.13
+[2026-12-12 16:28:49.076] [GTStore-Payload] Enviando metadados de instalação (16955 bytes) ao PS4...
+[2026-12-12 16:28:49.080] [GTStore-Payload] Metadados enviados com sucesso.
+[2026-12-12 16:28:49.083] [GTStore-Payload] ========================================
+[2026-12-12 16:28:49.085] [GTStore-Payload] INJEÇÃO E INSTALAÇÃO CONCLUÍDAS!
+[2026-12-12 16:28:49.087] [GTStore-Payload] ========================================
+[2026-12-12 16:28:49.089] [GTStore-Bridge] Fim do processo de injeção. Sucesso=true | Método=LOCAL_PROXY_PAYLOAD
+[2026-12-12 16:28:49.091] [GTStore-Bridge] ========================================
+[2026-12-12 16:28:49.095] [GTStore-Bridge] Requisição de Stream da PS4 [8] | Method=GET | Range=null
+[2026-12-12 16:28:49.831] [GTStore-Bridge] Stream OK [8] -> HTTP 200 (out=200) | len=44048515072 | type=application/octet-stream | range=null
+[2026-12-12 16:28:50.165] [GTStore-Bridge] Requisição de Stream da PS4 [8] | Method=GET | Range=null
+[2026-12-12 16:28:50.542] [GTStore-Bridge] Stream OK [8] -> HTTP 200 (out=200) | len=44048515072 | type=application/octet-stream | range=null
+[2026-12-12 16:28:50.830] [GTStore-Bridge] Requisição de Stream da PS4 [8] | Method=GET | Range=null
+[2026-12-12 16:28:51.162] [GTStore-Bridge] Stream OK [8] -> HTTP 200 (out=200) | len=44048515072 | type=application/octet-stream | range=null
+[2026-12-12 16:28:51.442] [GTStore-Bridge] Requisição de Stream da PS4 [8] | Method=GET | Range=bytes=13408-
+[2026-12-12 16:28:51.795] [GTStore-Bridge] Stream OK [8] -> HTTP 206 (out=206) | len=44048501664 | type=application/octet-stream | range=bytes 13408-44048515071/44048515072
+[2026-12-12 16:28:55.225] [GTStore-Bridge] Requisição de Stream da PS4 [8] | Method=GET | Range=bytes=16842752-23068671
+[2026-12-12 16:28:55.231] [GTStore-Bridge] Requisição de Stream da PS4 [8] | Method=GET | Range=bytes=65536-16842751
+[2026-12-12 16:28:55.602] [GTStore-Bridge] Stream OK [8] -> HTTP 206 (out=206) | len=16777216 | type=application/octet-stream | range=bytes 65536-16842751/44048515072
+[2026-12-12 16:28:55.748] [GTStore-Bridge] Stream OK [8] -> HTTP 206 (out=206) | len=6225920 | type=application/octet-stream | range=bytes 16842752-23068671/44048515072

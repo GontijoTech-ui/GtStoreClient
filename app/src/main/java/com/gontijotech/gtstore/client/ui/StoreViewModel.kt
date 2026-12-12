@@ -259,11 +259,11 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         result.onSuccess { list ->
             applyPackages(list)
             if (showSuccessToast) {
-                showToast("Catálogo atualizado!", ToastKind.SUCCESS)
+                showToast("Catálogo atualizado! (${list.size} PKGs)", ToastKind.SUCCESS)
             }
-        }.onFailure {
+        }.onFailure { err ->
             if (showSuccessToast) {
-                showToast("Não foi possível atualizar o catálogo agora.", ToastKind.WARNING)
+                showToast("Não foi possível atualizar o catálogo (${err.message ?: "rede"}).", ToastKind.WARNING)
             }
         }
         _isLoadingCatalog.value = false

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.gontijotech.gtstore.client.GTStoreFileLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -13,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 private val Context.gtStoreDataStore by preferencesDataStore(name = "gtstore_prefs")
@@ -21,14 +23,20 @@ class StoreRepository(private val context: Context) {
 
     companion object {
         const val FIREBASE_BASE_URL = "https://gtstore-ps4-default-rtdb.firebaseio.com"
+        private const val TAG = "GTStore-Catalog"
+        private const val CACHE_FILE_NAME = "gtstore_catalog_cache.json"
         private val KEY_PS4_IP = stringPreferencesKey("gtstore_ps4_ip")
         private val KEY_CACHED_PACKAGES = stringPreferencesKey("gtstore_cached_packages_json")
     }
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(75, TimeUnit.SECONDS)
         .build()
+
+    private val catalogCacheFile: File
+        get() = File(context.filesDir, CACHE_FILE_NAME)
 
     val savedPs4IpFlow: Flow<String> = context.gtStoreDataStore.data.map { prefs ->
         prefs[KEY_PS4_IP]?.trim()?.takeIf { it != "192.168.0.X" }.orEmpty()
@@ -46,10 +54,16 @@ class StoreRepository(private val context: Context) {
     }
 
     suspend fun loadCachedPackages(): List<StorePackage> = withContext(Dispatchers.IO) {
-        val raw = runCatching { context.gtStoreDataStore.data.first()[KEY_CACHED_PACKAGES] }
+        val fileRaw = runCatching {
+            if (catalogCacheFile.exists()) catalogCacheFile.readText(Charsets.UTF_8) else ""
+        }.getOrNull().orEmpty()
+        if (fileRaw.isNotBlank()) {
+            return@withContext parsePackagesJson(fileRaw)
+        }
+        val legacyRaw = runCatching { context.gtStoreDataStore.data.first()[KEY_CACHED_PACKAGES] }
             .getOrNull()
             .orEmpty()
-        if (raw.isBlank()) emptyList() else parsePackagesJson(raw)
+        if (legacyRaw.isBlank()) emptyList() else parsePackagesJson(legacyRaw)
     }
 
     suspend fun checkCloudStatus(): Boolean = withContext(Dispatchers.IO) {
@@ -79,12 +93,20 @@ class StoreRepository(private val context: Context) {
                 val body = resp.body?.string().orEmpty().trim()
                 val parsed = parsePackagesJson(body)
                 if (body.isNotBlank() && body != "null") {
-                    context.gtStoreDataStore.edit { prefs ->
-                        prefs[KEY_CACHED_PACKAGES] = body
+                    runCatching { catalogCacheFile.writeText(body, Charsets.UTF_8) }
+                    runCatching {
+                        context.gtStoreDataStore.edit { prefs ->
+                            if (prefs.contains(KEY_CACHED_PACKAGES)) {
+                                prefs.remove(KEY_CACHED_PACKAGES)
+                            }
+                        }
                     }
                 }
+                GTStoreFileLogger.log(context, TAG, "Catálogo carregado do Firebase: ${parsed.size} PKG(s)")
                 parsed
             }
+        }.onFailure { err ->
+            GTStoreFileLogger.log(context, TAG, "WARN: Falha ao carregar catálogo do Firebase: ${err.message}")
         }
     }
 
