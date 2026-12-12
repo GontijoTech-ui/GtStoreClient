@@ -24,13 +24,25 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 object LocalStreamRegistry {
-    private val remoteUrlCache = ConcurrentHashMap<String, String>()
+    data class StreamEntry(
+        val remoteUrl: String,
+        val originPkgUrl: String = "",
+        val refererUrl: String = ""
+    )
+
+    private val entryCache = ConcurrentHashMap<String, StreamEntry>()
 
     fun put(catalogIndex: String, remoteUrl: String) {
-        remoteUrlCache[catalogIndex] = remoteUrl
+        putEntry(catalogIndex, StreamEntry(remoteUrl = remoteUrl))
     }
 
-    fun get(catalogIndex: String): String? = remoteUrlCache[catalogIndex]
+    fun putEntry(catalogIndex: String, entry: StreamEntry) {
+        entryCache[catalogIndex] = entry
+    }
+
+    fun get(catalogIndex: String): String? = entryCache[catalogIndex]?.remoteUrl
+
+    fun getEntry(catalogIndex: String): StreamEntry? = entryCache[catalogIndex]
 }
 
 class PackageInjectionEngine(
@@ -40,7 +52,7 @@ class PackageInjectionEngine(
     companion object {
         private const val TAG = "GTStore-Bridge"
         private const val MAX_BGFT_URL_LENGTH = 220
-        private const val PS4_USER_AGENT = "Mozilla/5.0 (PlayStation 4 11.50) AppleWebKit/605.1.15"
+        const val PS4_USER_AGENT = "Mozilla/5.0 (PlayStation 4 11.50) AppleWebKit/605.1.15"
         const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
@@ -207,7 +219,7 @@ class PackageInjectionEngine(
             null
         }
         var fullProbe: ProbeResult? = if (activePkgUrl.isNotBlank() && (input.forceProxy || tls12Probe?.success != true)) {
-            probeUrl(fullTlsProbeClient, activePkgUrl, BROWSER_USER_AGENT)
+            probeUrl(fullTlsProbeClient, activePkgUrl, OnDemandLinkRenewer.activeWebViewUserAgent)
         } else {
             null
         }
@@ -240,8 +252,8 @@ class PackageInjectionEngine(
                     activePkgUrl = normalizePkgUrl(renewRes.newUrl)
                     fileLog("Link renovado com sucesso via $renewedHost: $activePkgUrl")
                     tls12Probe = if (!input.forceProxy) probeUrl(tls12ProbeClient, activePkgUrl, PS4_USER_AGENT) else null
-                    fullProbe = if (input.forceProxy || tls12Probe?.success != true || isUrlSafeForDirectPs4(tls12Probe?.finalUrl.orEmpty()) != null) {
-                        probeUrl(fullTlsProbeClient, activePkgUrl, BROWSER_USER_AGENT)
+                    fullProbe = if (input.forceProxy || tls12Probe?.success != true) {
+                        probeUrl(fullTlsProbeClient, activePkgUrl, OnDemandLinkRenewer.activeWebViewUserAgent)
                     } else {
                         null
                     }
@@ -288,7 +300,14 @@ class PackageInjectionEngine(
             fileLog("Envio DIRETO (9090): ${decision.reason} | URL: $targetDownloadUrl")
         } else {
             usedMethod = "LOCAL_PROXY_PAYLOAD"
-            LocalStreamRegistry.put(normalizedCatalogIndex, decision.resolvedRemoteUrl)
+            LocalStreamRegistry.putEntry(
+                normalizedCatalogIndex,
+                LocalStreamRegistry.StreamEntry(
+                    remoteUrl = decision.resolvedRemoteUrl,
+                    originPkgUrl = activePkgUrl,
+                    refererUrl = deriveRefererForUrl(activePkgUrl, decision.resolvedRemoteUrl)
+                )
+            )
             fileLog("Envio via PROXY LOCAL: ${decision.reason} | Stream: $targetDownloadUrl -> ${decision.resolvedRemoteUrl}")
         }
 
@@ -616,6 +635,19 @@ class PackageInjectionEngine(
                 detectedFileSize = 0L,
                 reason = rawBlockReason ?: "Sonda falhou ($reasonSuffix); encaminhando via proxy local."
             )
+        }
+    }
+
+    private fun deriveRefererForUrl(originPkgUrl: String, resolvedUrl: String): String {
+        val candidate = originPkgUrl.ifBlank { resolvedUrl }
+        val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return ""
+        val host = uri.host?.lowercase().orEmpty()
+        return when {
+            host.contains("akirabox") -> "https://akirabox.com/"
+            host.contains("filekeeper") -> "https://filekeeper.net/"
+            host.contains("vikingfile") || host.contains("vik1ngf1le") -> "https://vikingfile.com/"
+            host.contains("mocha") || host.contains("zeppla") -> "https://mocha.my/"
+            else -> ""
         }
     }
 

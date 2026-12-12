@@ -49,6 +49,10 @@ object OnDemandLinkRenewer {
     private const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
+    @Volatile
+    var activeWebViewUserAgent: String = BROWSER_USER_AGENT
+        private set
+
     private const val INITIAL_PRE_CLICK_DELAY_MS = 4_000L
     private const val CONSECUTIVE_CLICK_COUNT = 3
     private const val CONSECUTIVE_CLICK_INTERVAL_MS = 1_500L
@@ -745,10 +749,12 @@ object OnDemandLinkRenewer {
         webView.isFocusable = false
         webView.isFocusableInTouchMode = false
         val defaultUa = webView.settings.userAgentString
+        val effectiveUa = defaultUa
+            .replace("; wv", "")
+            .replace("Version/4.0 ", "")
+        activeWebViewUserAgent = effectiveUa
         webView.settings.apply {
-            userAgentString = defaultUa
-                .replace("; wv", "")
-                .replace("Version/4.0 ", "")
+            userAgentString = effectiveUa
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
