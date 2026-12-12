@@ -97,11 +97,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startLocalBridgeService() {
-        val intent = Intent(this, LocalBridgeService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+        runCatching {
+            val intent = Intent(this, LocalBridgeService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
         }
     }
 

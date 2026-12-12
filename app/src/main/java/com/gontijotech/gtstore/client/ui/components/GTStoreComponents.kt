@@ -70,6 +70,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.gontijotech.gtstore.client.R
 import com.gontijotech.gtstore.client.data.CatalogCounters
@@ -144,15 +145,31 @@ fun GTStoreHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AsyncImage(
+                    SubcomposeAsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data("https://loja.gontijotech.com.br/logo.jpg")
                             .crossfade(true)
                             .build(),
                         contentDescription = "Logo GTSTORE",
-                        placeholder = painterResource(id = R.mipmap.ic_launcher_round),
-                        error = painterResource(id = R.mipmap.ic_launcher_round),
                         contentScale = ContentScale.Crop,
+                        loading = {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                contentDescription = "Logo GTSTORE",
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(Color(0xFF0D0D0D))
+                            )
+                        },
+                        error = {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                contentDescription = "Logo GTSTORE",
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(Color(0xFF0D0D0D))
+                            )
+                        },
                         modifier = Modifier
                             .size(34.dp)
                             .clip(RoundedCornerShape(9.dp))
