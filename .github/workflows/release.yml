@@ -49,17 +49,16 @@ jobs:
           alias: ${{ secrets.KEY_ALIAS }}
           keyPassword: ${{ secrets.KEY_PASSWORD }}
 
-      - name: Assinar Bundle (AAB)
-        uses: r0adkll/sign-android-release@v1
-        id: sign_aab
-        env:
-          BUILD_TOOLS_VERSION: "34.0.0"
-        with:
-          releaseDirectory: app/build/outputs/bundle/release
-          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
-          keyStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
-          alias: ${{ secrets.KEY_ALIAS }}
-          keyPassword: ${{ secrets.KEY_PASSWORD }}
+      - name: Assinar Bundle (AAB) via jarsigner
+        run: |
+          echo "${{ secrets.SIGNING_KEY }}" | base64 -d > release.jks
+          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
+            -keystore release.jks \
+            -storepass "${{ secrets.KEYSTORE_PASSWORD }}" \
+            -keypass "${{ secrets.KEY_PASSWORD }}" \
+            app/build/outputs/bundle/release/app-release.aab \
+            "${{ secrets.KEY_ALIAS }}"
+          rm -f release.jks
 
       - name: Definir Tag da Release
         id: release_tag
@@ -75,6 +74,6 @@ jobs:
         with:
           files: |
             ${{ steps.sign_apk.outputs.signedReleaseFile }}
-            ${{ steps.sign_aab.outputs.signedReleaseFile }}
+            app/build/outputs/bundle/release/app-release.aab
           tag_name: ${{ steps.release_tag.outputs.tag }}
           generate_release_notes: true
