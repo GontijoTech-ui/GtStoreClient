@@ -20,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import com.gontijotech.gtstore.client.GTStoreFileLogger
+import com.gontijotech.gtstore.client.security.GtSecurityVault
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -45,7 +46,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object OnDemandLinkRenewer {
     private const val TAG = "GTStore-Renewer"
-    private const val FIREBASE_RTDB_URL = "https://gtstore-ps4-default-rtdb.firebaseio.com"
     private const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
@@ -62,11 +62,6 @@ object OnDemandLinkRenewer {
     private const val FILEKEEPER_WAIT_TIMEOUT_MS = 35_000L
 
     private val renewalMutex = Mutex()
-
-    private val firebasePatchClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
 
     data class RenewRequest(
         val currentUrl: String,
@@ -168,7 +163,7 @@ object OnDemandLinkRenewer {
             )
             val resolved = resolveRowMirrors(context, origin, directRow, req)
             if (resolved.success) {
-                patchFirebaseCatalogUrlAsync(context, req.catalogIndex, resolved.newUrl)
+                patchFirebaseCatalogUrlAsync(context, req.catalogIndex, resolved.newUrl, req.cusa, req.fileName)
             }
             return resolved
         }
@@ -193,7 +188,7 @@ object OnDemandLinkRenewer {
         for (row in rankedRows.take(2)) {
             val attempt = resolveRowMirrors(context, originPageUrl, row, req)
             if (attempt.success) {
-                patchFirebaseCatalogUrlAsync(context, req.catalogIndex, attempt.newUrl)
+                patchFirebaseCatalogUrlAsync(context, req.catalogIndex, attempt.newUrl, req.cusa, req.fileName)
                 return attempt
             }
             if (attempt.error.isNotBlank()) lastError = attempt.error
@@ -1350,27 +1345,38 @@ object OnDemandLinkRenewer {
         }
     }
 
-    // ==================== FIREBASE PATCH (OPÇÃO 1) ====================
+    // ==================== API WORKER RENEW PATCH ====================
 
-    private fun patchFirebaseCatalogUrlAsync(context: Context, catalogIndex: String, newUrl: String) {
+    private fun patchFirebaseCatalogUrlAsync(
+        context: Context,
+        catalogIndex: String,
+        newUrl: String,
+        cusa: String = "",
+        fileName: String = ""
+    ) {
         val cleanIdx = catalogIndex.trim()
         if (cleanIdx.isBlank() || newUrl.isBlank()) return
         Thread {
             runCatching {
-                val payload = JSONObject().put("url", newUrl).toString()
-                val req = Request.Builder()
-                    .url("$FIREBASE_RTDB_URL/packages/$cleanIdx.json")
-                    .patch(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                firebasePatchClient.newCall(req).execute().use { resp ->
+                val payload = JSONObject()
+                    .put("url", newUrl)
+                    .apply { if (cusa.isNotBlank()) put("cusa", cusa.trim().uppercase()) }
+                    .apply { if (fileName.isNotBlank()) put("fileName", fileName.trim()) }
+                    .toString()
+                val url = "${GtSecurityVault.API_BASE_URL}/renew/$cleanIdx"
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                GtSecurityVault.signRequestHeaders(context, reqBuilder, "POST", url)
+                GtSecurityVault.getApiHttpClient().newCall(reqBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful) {
-                        logInfo(context, "Firebase PATCH /packages/$cleanIdx atualizado com o novo link.")
+                        logInfo(context, "API Worker /renew/$cleanIdx atualizado com o novo link.")
                     } else {
-                        logWarn(context, "Firebase PATCH /packages/$cleanIdx retornou HTTP ${resp.code} (regra ou rede).")
+                        logWarn(context, "API Worker /renew/$cleanIdx retornou HTTP ${resp.code}.")
                     }
                 }
             }.onFailure { e ->
-                logWarn(context, "Falha ao enviar PATCH ao Firebase: ${e.message}")
+                logWarn(context, "Falha ao enviar renovação à API: ${e.message}")
             }
         }.start()
     }

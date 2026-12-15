@@ -23,14 +23,27 @@ object GTStoreFileLogger {
     private const val DEFAULT_DOWNLOADS_LOG_NAME = "gtstore_cliente_log.txt"
     private val lineDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     private val sessionFileDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+    private val REMOTE_URL_REGEX = Regex("""https?://([^/\s"']+)([^\s"']*)""", RegexOption.IGNORE_CASE)
 
     private var activeDownloadsFileName: String = DEFAULT_DOWNLOADS_LOG_NAME
     private var cachedDownloadsUri: Uri? = null
     private var sessionHeaderWritten: Boolean = false
 
+    private fun sanitizeMessage(raw: String): String {
+        return REMOTE_URL_REGEX.replace(raw) { match ->
+            val host = match.groupValues.getOrNull(1).orEmpty().lowercase()
+            val isLanHost = host.startsWith("192.168.") ||
+                host.startsWith("10.") ||
+                host.startsWith("127.0.0.1") ||
+                host.startsWith("localhost")
+            if (isLanHost) match.value else "[https://$host/***]"
+        }
+    }
+
     @Synchronized
     fun log(context: Context, tag: String, message: String) {
-        Log.d(tag, message)
+        val safeMessage = sanitizeMessage(message)
+        Log.d(tag, safeMessage)
         val appCtx = context.applicationContext ?: context
         val lines = ArrayList<String>(2)
         if (!sessionHeaderWritten) {
@@ -42,7 +55,7 @@ object GTStoreFileLogger {
                 )
             )
         }
-        lines.add(formatLine(tag, message))
+        lines.add(formatLine(tag, safeMessage))
         val payload = lines.joinToString(separator = "") { it }.toByteArray(Charsets.UTF_8)
 
         val wroteDownloads = writePayloadToDownloads(appCtx, payload)

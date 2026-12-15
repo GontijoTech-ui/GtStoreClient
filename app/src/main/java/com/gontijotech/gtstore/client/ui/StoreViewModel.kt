@@ -11,7 +11,9 @@ import com.gontijotech.gtstore.client.data.GitHubUpdateChecker
 import com.gontijotech.gtstore.client.data.PackageKind
 import com.gontijotech.gtstore.client.data.StorePackage
 import com.gontijotech.gtstore.client.data.StoreRepository
+import com.gontijotech.gtstore.client.data.UnauthorizedLicenseException
 import com.gontijotech.gtstore.client.server.PackageInjectionEngine
+import com.gontijotech.gtstore.client.security.GtSecurityVault
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -32,6 +34,13 @@ enum class StoreScreen {
     HOME,
     CATALOG,
     DOWNLOADS
+}
+
+sealed class LicenseGateState {
+    object Checking : LicenseGateState()
+    data class Required(val errorMessage: String? = null) : LicenseGateState()
+    object Activating : LicenseGateState()
+    object Authorized : LicenseGateState()
 }
 
 enum class PackageSendStatus {
@@ -99,6 +108,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = StoreRepository(application.applicationContext)
     private val updateChecker = GitHubUpdateChecker(application.applicationContext)
     private val injectionEngine = PackageInjectionEngine(application.applicationContext, 8080)
+
+    private val _licenseGateState = MutableStateFlow<LicenseGateState>(LicenseGateState.Checking)
+    val licenseGateState: StateFlow<LicenseGateState> = _licenseGateState.asStateFlow()
 
     private val _currentScreen = MutableStateFlow(StoreScreen.HOME)
     val currentScreen: StateFlow<StoreScreen> = _currentScreen.asStateFlow()
@@ -174,13 +186,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val cached = repository.loadCachedPackages()
-            if (cached.isNotEmpty()) {
-                applyPackages(cached)
-                _isLoadingCatalog.value = false
-            }
-            checkCloudStatus()
-            loadCatalog(showSuccessToast = false)
+            bootstrapLicenseAndCatalog()
         }
 
         viewModelScope.launch {
@@ -240,7 +246,53 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun bootstrapLicenseAndCatalog() {
+        val appCtx = getApplication<Application>().applicationContext
+        if (GtSecurityVault.isDebugTamperDetected(appCtx)) {
+            repository.clearSession()
+            _licenseGateState.value = LicenseGateState.Required("Depuração não permitida nesta build.")
+            return
+        }
+        val active = repository.verifyOrRefreshSession()
+        if (!active) {
+            _licenseGateState.value = LicenseGateState.Required()
+            return
+        }
+        _licenseGateState.value = LicenseGateState.Authorized
+        val cached = repository.loadCachedPackages()
+        if (cached.isNotEmpty()) {
+            applyPackages(cached)
+            _isLoadingCatalog.value = false
+        }
+        checkCloudStatus()
+        loadCatalog(showSuccessToast = false)
+    }
+
+    fun activateLicense(licenseKey: String) {
+        if (_licenseGateState.value is LicenseGateState.Activating) return
+        _licenseGateState.value = LicenseGateState.Activating
+        viewModelScope.launch {
+            val res = repository.activateLicense(licenseKey)
+            res.onSuccess {
+                _licenseGateState.value = LicenseGateState.Authorized
+                showToast("Licença ativada com sucesso!", ToastKind.SUCCESS)
+                val cached = repository.loadCachedPackages()
+                if (cached.isNotEmpty()) {
+                    applyPackages(cached)
+                    _isLoadingCatalog.value = false
+                }
+                checkCloudStatus()
+                loadCatalog(showSuccessToast = false)
+            }.onFailure { err ->
+                _licenseGateState.value = LicenseGateState.Required(
+                    errorMessage = err.message ?: "Não foi possível ativar a licença."
+                )
+            }
+        }
+    }
+
     fun refreshCatalog() {
+        if (_licenseGateState.value !is LicenseGateState.Authorized) return
         viewModelScope.launch {
             checkCloudStatus()
             loadCatalog(showSuccessToast = true)
@@ -262,7 +314,11 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                 showToast("Catálogo atualizado! (${list.size} PKGs)", ToastKind.SUCCESS)
             }
         }.onFailure { err ->
-            if (showSuccessToast) {
+            if (err is UnauthorizedLicenseException) {
+                _allPackages.value = emptyList()
+                _games.value = emptyList()
+                _licenseGateState.value = LicenseGateState.Required(err.message)
+            } else if (showSuccessToast) {
                 showToast("Não foi possível atualizar o catálogo (${err.message ?: "rede"}).", ToastKind.WARNING)
             }
         }
@@ -378,6 +434,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendPackageToPs4(pkg: StorePackage) {
+        if (_licenseGateState.value !is LicenseGateState.Authorized) return
         val catalogIndex = pkg.resolveIndex()
         val currentStatus = _packageStatuses.value[catalogIndex] ?: PackageSendStatus.IDLE
         if (isInjecting || currentStatus == PackageSendStatus.SENDING) return
@@ -448,6 +505,12 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                         output.error.ifBlank { "Não foi possível concluir o envio ao PS4." }
                     )
                 }
+            } catch (err: UnauthorizedLicenseException) {
+                setPackageStatus(catalogIndex, PackageSendStatus.IDLE)
+                _modalState.value = InjectionModalState.Hidden
+                _allPackages.value = emptyList()
+                _games.value = emptyList()
+                _licenseGateState.value = LicenseGateState.Required(err.message)
             } catch (err: Exception) {
                 setPackageStatus(catalogIndex, PackageSendStatus.FAILED)
                 _modalState.value = InjectionModalState.Error(

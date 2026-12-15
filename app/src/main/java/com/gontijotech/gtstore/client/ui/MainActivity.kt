@@ -54,6 +54,7 @@ import com.gontijotech.gtstore.client.ui.components.InjectionStatusModal
 import com.gontijotech.gtstore.client.ui.screens.CatalogScreen
 import com.gontijotech.gtstore.client.ui.screens.DownloadsScreen
 import com.gontijotech.gtstore.client.ui.screens.HomeScreen
+import com.gontijotech.gtstore.client.ui.screens.LicenseActivationScreen
 import com.gontijotech.gtstore.client.ui.theme.GTColors
 import com.gontijotech.gtstore.client.ui.theme.GTStoreTheme
 import java.io.File
@@ -142,6 +143,7 @@ private fun GTStoreAppRoot(
     onOpenWhatsApp: (String?) -> Unit,
     viewModel: StoreViewModel = viewModel()
 ) {
+    val licenseGateState by viewModel.licenseGateState.collectAsStateWithLifecycle()
     val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
     val isCloudOnline by viewModel.isCloudOnline.collectAsStateWithLifecycle()
     val ps4IpInput by viewModel.ps4IpInput.collectAsStateWithLifecycle()
@@ -227,56 +229,71 @@ private fun GTStoreAppRoot(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            GTStoreHeader(
-                currentScreen = currentScreen,
-                isCloudOnline = isCloudOnline,
-                ps4IpInput = ps4IpInput,
-                ipFocusRequester = ipFocusRequester,
-                onBrandClick = { viewModel.navigateTo(StoreScreen.HOME) },
-                onNavHome = { viewModel.navigateTo(StoreScreen.HOME) },
-                onNavCatalog = { viewModel.navigateTo(StoreScreen.CATALOG) },
-                onPs4IpChange = viewModel::updatePs4IpInput,
-                onSaveIp = viewModel::savePs4Ip
-            )
+            when (val gate = licenseGateState) {
+                is LicenseGateState.Authorized -> {
+                    GTStoreHeader(
+                        currentScreen = currentScreen,
+                        isCloudOnline = isCloudOnline,
+                        ps4IpInput = ps4IpInput,
+                        ipFocusRequester = ipFocusRequester,
+                        onBrandClick = { viewModel.navigateTo(StoreScreen.HOME) },
+                        onNavHome = { viewModel.navigateTo(StoreScreen.HOME) },
+                        onNavCatalog = { viewModel.navigateTo(StoreScreen.CATALOG) },
+                        onPs4IpChange = viewModel::updatePs4IpInput,
+                        onSaveIp = viewModel::savePs4Ip
+                    )
 
-            Box(modifier = Modifier.weight(1f)) {
-                Crossfade(
-                    targetState = currentScreen,
-                    animationSpec = tween(durationMillis = 200),
-                    label = "screen_crossfade"
-                ) { screen ->
-                    when (screen) {
-                        StoreScreen.HOME -> {
-                            HomeScreen(
-                                counters = counters,
-                                onCopyPix = { onCopyPix(viewModel) },
-                                onEnterCatalog = { viewModel.navigateTo(StoreScreen.CATALOG) },
-                                onOpenSupportWhatsApp = { onOpenWhatsApp(null) }
-                            )
-                        }
+                    Box(modifier = Modifier.weight(1f)) {
+                        Crossfade(
+                            targetState = currentScreen,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "screen_crossfade"
+                        ) { screen ->
+                            when (screen) {
+                                StoreScreen.HOME -> {
+                                    HomeScreen(
+                                        counters = counters,
+                                        onCopyPix = { onCopyPix(viewModel) },
+                                        onEnterCatalog = { viewModel.navigateTo(StoreScreen.CATALOG) },
+                                        onOpenSupportWhatsApp = { onOpenWhatsApp(null) }
+                                    )
+                                }
 
-                        StoreScreen.CATALOG -> {
-                            CatalogScreen(
-                                counters = counters,
-                                games = filteredGames,
-                                searchQuery = searchQuery,
-                                isLoading = isLoadingCatalog,
-                                onSearchChange = viewModel::updateSearchQuery,
-                                onRefresh = viewModel::refreshCatalog,
-                                onOpenGame = viewModel::openGameDownloads
-                            )
-                        }
+                                StoreScreen.CATALOG -> {
+                                    CatalogScreen(
+                                        counters = counters,
+                                        games = filteredGames,
+                                        searchQuery = searchQuery,
+                                        isLoading = isLoadingCatalog,
+                                        onSearchChange = viewModel::updateSearchQuery,
+                                        onRefresh = viewModel::refreshCatalog,
+                                        onOpenGame = viewModel::openGameDownloads
+                                    )
+                                }
 
-                        StoreScreen.DOWNLOADS -> {
-                            DownloadsScreen(
-                                game = activeGame,
-                                groupedPackages = relatedPackages,
-                                packageStatuses = packageStatuses,
-                                onBackToCatalog = { viewModel.navigateTo(StoreScreen.CATALOG) },
-                                onSendPackage = viewModel::sendPackageToPs4
-                            )
+                                StoreScreen.DOWNLOADS -> {
+                                    DownloadsScreen(
+                                        game = activeGame,
+                                        groupedPackages = relatedPackages,
+                                        packageStatuses = packageStatuses,
+                                        onBackToCatalog = { viewModel.navigateTo(StoreScreen.CATALOG) },
+                                        onSendPackage = viewModel::sendPackageToPs4
+                                    )
+                                }
+                            }
                         }
                     }
+                }
+                else -> {
+                    LicenseActivationScreen(
+                        isChecking = gate is LicenseGateState.Checking,
+                        isActivating = gate is LicenseGateState.Activating,
+                        errorMessage = (gate as? LicenseGateState.Required)?.errorMessage,
+                        onActivate = viewModel::activateLicense,
+                        onContactSupport = {
+                            onOpenWhatsApp("Olá! Preciso ativar ou trocar o aparelho da minha licença GTSTORE Cliente.")
+                        }
+                    )
                 }
             }
         }
