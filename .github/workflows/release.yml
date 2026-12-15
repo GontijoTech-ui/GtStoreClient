@@ -47,8 +47,14 @@ jobs:
           trap 'rm -f release.jks app/build/outputs/apk/release/app-release-aligned.apk' EXIT
 
           RAW_B64="${SIGNING_KEY:-${KEYSTORE_BASE64:-}}"
-          if [ -z "$RAW_B64" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ]; then
-            echo "❌ Erro: Configure as Secrets SIGNING_KEY (ou KEYSTORE_BASE64), KEYSTORE_PASSWORD e KEY_ALIAS no repositório GitHub."
+          MISSING=0
+          echo "=== Verificando Secrets do repositório ==="
+          if [ -n "$RAW_B64" ]; then echo "✅ Keystore Base64 (SIGNING_KEY/KEYSTORE_BASE64): OK"; else echo "❌ Keystore Base64 (SIGNING_KEY ou KEYSTORE_BASE64): AUSENTE"; MISSING=1; fi
+          if [ -n "${KEYSTORE_PASSWORD:-}" ]; then echo "✅ KEYSTORE_PASSWORD: OK"; else echo "❌ KEYSTORE_PASSWORD: AUSENTE"; MISSING=1; fi
+          if [ -n "${KEY_ALIAS:-}" ]; then echo "✅ KEY_ALIAS: OK"; else echo "❌ KEY_ALIAS: AUSENTE"; MISSING=1; fi
+          if [ -n "${KEY_PASSWORD:-}" ]; then echo "✅ KEY_PASSWORD: OK"; else echo "ℹ️ KEY_PASSWORD: AUSENTE (usará KEYSTORE_PASSWORD se for PKCS12)"; fi
+          if [ "$MISSING" -ne 0 ]; then
+            echo "❌ Erro: Adicione as Secrets ausentes acima em GitHub -> Settings -> Secrets and variables -> Actions -> Repository secrets."
             exit 1
           fi
 
