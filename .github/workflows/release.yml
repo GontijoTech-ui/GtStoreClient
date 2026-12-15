@@ -32,48 +32,110 @@ jobs:
       - name: Dar permissão ao gradlew
         run: chmod +x gradlew
 
-      - name: Compilar APK e Bundle
-        run: |
-          ./gradlew assembleRelease
-          ./gradlew bundleRelease
+      - name: Compilar APK e Bundle (Release)
+        run: ./gradlew assembleRelease bundleRelease --stacktrace
 
-      - name: Assinar APK
-        uses: r0adkll/sign-android-release@v1
-        id: sign_apk
+      - name: Assinar e verificar APK e Bundle (AAB)
         env:
-          BUILD_TOOLS_VERSION: "34.0.0"
-        with:
-          releaseDirectory: app/build/outputs/apk/release
-          signingKeyBase64: ${{ secrets.KEYSTORE_BASE64 }}
-          keyStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
-          alias: ${{ secrets.KEY_ALIAS }}
-          keyPassword: ${{ secrets.KEY_PASSWORD }}
-
-      - name: Assinar Bundle (AAB)
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
+          set -euo pipefail
+          trap 'rm -f release.jks app/build/outputs/apk/release/app-release-aligned.apk' EXIT
+
+          RAW_B64="${SIGNING_KEY:-${KEYSTORE_BASE64:-}}"
+          if [ -z "$RAW_B64" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ]; then
+            echo "❌ Erro: Configure as Secrets SIGNING_KEY (ou KEYSTORE_BASE64), KEYSTORE_PASSWORD e KEY_ALIAS no repositório GitHub."
+            exit 1
+          fi
+
+          printf '%s' "$RAW_B64" | tr -d '\r\n[:space:]' | base64 -d > release.jks
+          if [ ! -s release.jks ]; then
+            echo "❌ Erro: release.jks ficou vazio após decodificar Base64."
+            exit 1
+          fi
+
+          export STORE_PASS
+          STORE_PASS=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')
+          ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n[:space:]')
+          RAW_KEY_PASS=$(printf '%s' "${KEY_PASSWORD:-}" | tr -d '\r\n')
+
+          if ! keytool -list -keystore release.jks -storepass:env STORE_PASS > /dev/null 2>&1; then
+            echo "❌ Erro: KEYSTORE_PASSWORD inválida ou keystore corrompida."
+            exit 1
+          fi
+
+          if [ -n "$RAW_KEY_PASS" ] && KEY_PASS="$RAW_KEY_PASS" keytool -certreq -keystore release.jks -storepass:env STORE_PASS -alias "$ALIAS" -keypass:env KEY_PASS > /dev/null 2>&1; then
+            export EFFECTIVE_KEY_PASS="$RAW_KEY_PASS"
+          elif keytool -certreq -keystore release.jks -storepass:env STORE_PASS -alias "$ALIAS" -keypass:env STORE_PASS > /dev/null 2>&1; then
+            echo "ℹ️ Usando KEYSTORE_PASSWORD como senha da chave (padrão PKCS12)."
+            export EFFECTIVE_KEY_PASS="$STORE_PASS"
+          else
+            echo "❌ Erro: KEY_ALIAS ('$ALIAS') não encontrado ou KEY_PASSWORD incorreta."
+            exit 1
+          fi
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_DIR" ] || [ ! -d "$SDK_DIR/build-tools" ]; then
+            echo "❌ Erro: Android SDK build-tools não encontrado no runner."
+            exit 1
+          fi
+          BUILD_TOOLS_DIR=$(find "$SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          echo "✅ Usando build-tools: $BUILD_TOOLS_DIR"
+
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED_APK="app/build/outputs/apk/release/app-release-aligned.apk"
+          SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
+          RELEASE_AAB="app/build/outputs/bundle/release/app-release.aab"
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks release.jks \
+            --ks-key-alias "$ALIAS" \
+            --ks-pass env:STORE_PASS \
+            --key-pass env:EFFECTIVE_KEY_PASS \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
+
           jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
             -keystore release.jks \
-            -storepass "${{ secrets.KEYSTORE_PASSWORD }}" \
-            -keypass "${{ secrets.KEY_PASSWORD }}" \
-            app/build/outputs/bundle/release/app-release.aab \
-            "${{ secrets.KEY_ALIAS }}"
-          rm -f release.jks
+            -storepass:env STORE_PASS \
+            -keypass:env EFFECTIVE_KEY_PASS \
+            "$RELEASE_AAB" \
+            "$ALIAS"
+          jarsigner -verify "$RELEASE_AAB"
+
+      - name: Salvar Artifacts da Release Assinada
+        uses: actions/upload-artifact@v4
+        with:
+          name: GTSTORE-Cliente-Release-Assinado
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
+          retention-days: 14
 
       - name: Definir Tag da Release
         id: release_tag
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
-            echo "tag=${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=${{ inputs.tag_name }}" >> $GITHUB_OUTPUT
+            TAG="${{ inputs.tag_name }}"
+            echo "tag=${TAG:-v1.0.0}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publicar Release no GitHub
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ${{ steps.sign_apk.outputs.signedReleaseFile }}
+            app/build/outputs/apk/release/app-release.apk
             app/build/outputs/bundle/release/app-release.aab
           tag_name: ${{ steps.release_tag.outputs.tag }}
           generate_release_notes: true
