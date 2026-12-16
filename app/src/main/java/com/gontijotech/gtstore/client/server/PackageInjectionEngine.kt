@@ -11,6 +11,9 @@ import com.gontijotech.gtstore.client.resolver.OnDemandLinkRenewer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionSpec
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -119,11 +122,44 @@ class PackageInjectionEngine(
         val reason: String
     )
 
+    private val webViewCookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
+            val urlStr = url.toString()
+            for (cookie in cookies) {
+                runCatching { cm.setCookie(urlStr, cookie.toString()) }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val raw = runCatching { CookieManager.getInstance().getCookie(url.toString()) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: return emptyList()
+
+            return raw.split(";").mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) return@mapNotNull null
+                val name = part.substring(0, idx).trim()
+                val value = part.substring(idx + 1).trim()
+                if (name.isBlank()) return@mapNotNull null
+                runCatching {
+                    Cookie.Builder()
+                        .name(name)
+                        .value(value)
+                        .domain(url.host)
+                        .build()
+                }.getOrNull()
+            }
+        }
+    }
+
     private val tls12Spec = ConnectionSpec.Builder(ConnectionSpec.COMPATIBLE_TLS)
         .tlsVersions(TlsVersion.TLS_1_2)
         .build()
 
     private val tls12ProbeClient = OkHttpClient.Builder()
+        .cookieJar(webViewCookieJar)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .connectionSpecs(listOf(tls12Spec, ConnectionSpec.CLEARTEXT))
@@ -133,6 +169,7 @@ class PackageInjectionEngine(
         .build()
 
     private val fullTlsProbeClient = OkHttpClient.Builder()
+        .cookieJar(webViewCookieJar)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -404,14 +441,10 @@ class PackageInjectionEngine(
         } else if (url.startsWith("Http://", ignoreCase = false)) {
             url = "http://" + url.removePrefix("Http://")
         }
-        return url.replace(" ", "%20")
-    }
-
-    private fun attachStoredCookies(reqBuilder: Request.Builder, url: String) {
-        runCatching { CookieManager.getInstance().getCookie(url) }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?.let { reqBuilder.addHeader("Cookie", it) }
+        return url
+            .replace("[", "%5B")
+            .replace("]", "%5D")
+            .replace(" ", "%20")
     }
 
     private fun hasStoredCookies(url: String): Boolean {
@@ -431,11 +464,11 @@ class PackageInjectionEngine(
                 .url(url)
                 .get()
                 .addHeader("Range", "bytes=0-0")
+                .addHeader("Accept-Encoding", "identity")
                 .addHeader("User-Agent", userAgent)
             if (refererUrl.isNotBlank()) {
                 rangeReqBuilder.addHeader("Referer", refererUrl)
             }
-            attachStoredCookies(rangeReqBuilder, url)
 
             var needsHeadFallback = false
             val rangeResult = client.newCall(rangeReqBuilder.build()).execute().use { resp ->
@@ -453,11 +486,11 @@ class PackageInjectionEngine(
             val headReqBuilder = Request.Builder()
                 .url(url)
                 .head()
+                .addHeader("Accept-Encoding", "identity")
                 .addHeader("User-Agent", userAgent)
             if (refererUrl.isNotBlank()) {
                 headReqBuilder.addHeader("Referer", refererUrl)
             }
-            attachStoredCookies(headReqBuilder, url)
 
             client.newCall(headReqBuilder.build()).execute().use { headResp ->
                 parseProbeResponse(headResp, url)
@@ -488,7 +521,7 @@ class PackageInjectionEngine(
     private fun parseProbeResponse(resp: OkHttpResponse, fallbackUrl: String): ProbeResult {
         val finalUrl = resp.request.url.toString().ifBlank { fallbackUrl }
         val contentType = resp.header("Content-Type")?.lowercase().orEmpty()
-        val isHtml = contentType.contains("text/html")
+        val isHtml = contentType.contains("text/html") || contentType.contains("application/xhtml")
         val contentRange = resp.header("Content-Range").orEmpty()
         val totalFromRange = CONTENT_RANGE_TOTAL_REGEX.find(contentRange)
             ?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
@@ -532,7 +565,7 @@ class PackageInjectionEngine(
 
     private fun isDefinitiveDeadLink(probe: ProbeResult): Boolean {
         if (probe.success) return false
-        if (probe.contentType.contains("text/html")) return true
+        if (probe.contentType.contains("text/html") || probe.contentType.contains("application/xhtml")) return true
         return probe.statusCode in listOf(400, 401, 403, 404, 410, 451)
     }
 
