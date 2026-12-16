@@ -6,14 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.gontijotech.gtstore.client.data.CatalogBuilder
 import com.gontijotech.gtstore.client.data.CatalogCounters
 import com.gontijotech.gtstore.client.data.CatalogGame
+import com.gontijotech.gtstore.client.data.CatalogRegionGroup
 import com.gontijotech.gtstore.client.data.GitHubReleaseInfo
 import com.gontijotech.gtstore.client.data.GitHubUpdateChecker
 import com.gontijotech.gtstore.client.data.PackageKind
 import com.gontijotech.gtstore.client.data.StorePackage
 import com.gontijotech.gtstore.client.data.StoreRepository
 import com.gontijotech.gtstore.client.data.UnauthorizedLicenseException
-import com.gontijotech.gtstore.client.server.PackageInjectionEngine
 import com.gontijotech.gtstore.client.security.GtSecurityVault
+import com.gontijotech.gtstore.client.server.PackageInjectionEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -105,6 +106,12 @@ sealed class AppUpdateState {
 
 class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
+    companion object {
+        private val IPV4_REGEX = Regex(
+            """^((25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(25[0-5]|2[0-4]\d|[01]?\d\d?)$"""
+        )
+    }
+
     private val repository = StoreRepository(application.applicationContext)
     private val updateChecker = GitHubUpdateChecker(application.applicationContext)
     private val injectionEngine = PackageInjectionEngine(application.applicationContext, 8080)
@@ -154,6 +161,11 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         combine(_activeGame, _allPackages) { game, packages ->
             if (game == null) emptyMap() else CatalogBuilder.getRelatedPackages(game, packages)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val regionGroups: StateFlow<List<CatalogRegionGroup>> =
+        combine(_activeGame, _allPackages) { game, packages ->
+            if (game == null) emptyList() else CatalogBuilder.buildRegionGroups(game, packages)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _packageStatuses = MutableStateFlow<Map<Int, PackageSendStatus>>(emptyMap())
     val packageStatuses: StateFlow<Map<Int, PackageSendStatus>> = _packageStatuses.asStateFlow()
@@ -234,8 +246,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     fun savePs4Ip() {
         val raw = _ps4IpInput.value.trim()
-        if (raw.isBlank() || raw == "192.168.0.X") {
-            showToast("Digite um IP válido do PS4 (ex: 192.168.0.15).", ToastKind.WARNING)
+        if (raw.isBlank() || raw == "192.168.0.X" || !IPV4_REGEX.matches(raw)) {
+            showToast("Digite um IP IPv4 válido do PS4 (ex: 192.168.0.15).", ToastKind.WARNING)
+            _focusIpEvent.tryEmit(Unit)
             return
         }
         viewModelScope.launch {
@@ -328,7 +341,14 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyPackages(packages: List<StorePackage>) {
         _allPackages.value = packages
         _counters.value = CatalogBuilder.computeCounters(packages)
-        _games.value = CatalogBuilder.buildCatalog(packages)
+        val builtGames = CatalogBuilder.buildCatalog(packages)
+        _games.value = builtGames
+        val currentActive = _activeGame.value
+        if (currentActive != null) {
+            builtGames.firstOrNull { it.key == currentActive.key }?.let { refreshed ->
+                _activeGame.value = refreshed
+            }
+        }
     }
 
     fun dismissModal() {
@@ -427,9 +447,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun resolveActivePs4Ip(): String {
         val typed = _ps4IpInput.value.trim()
-        if (typed.isNotBlank() && typed != "192.168.0.X") return typed
+        if (typed.isNotBlank() && typed != "192.168.0.X" && IPV4_REGEX.matches(typed)) return typed
         val saved = _savedPs4Ip.value.trim()
-        if (saved.isNotBlank() && saved != "192.168.0.X") return saved
+        if (saved.isNotBlank() && saved != "192.168.0.X" && IPV4_REGEX.matches(saved)) return saved
         return ""
     }
 
@@ -441,7 +461,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
         val targetIp = resolveActivePs4Ip()
         if (targetIp.isBlank()) {
-            showToast("Informe o IP do PlayStation 4 na barra superior antes de enviar.", ToastKind.WARNING)
+            showToast("Informe um IP IPv4 válido do PS4 na barra superior antes de enviar.", ToastKind.WARNING)
             _focusIpEvent.tryEmit(Unit)
             return
         }
