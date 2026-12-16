@@ -21,6 +21,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import com.gontijotech.gtstore.client.GTStoreFileLogger
 import com.gontijotech.gtstore.client.security.GtSecurityVault
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -35,10 +36,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Entities
 import java.io.ByteArrayInputStream
@@ -55,16 +54,13 @@ object OnDemandLinkRenewer {
     var activeWebViewUserAgent: String = BROWSER_USER_AGENT
         private set
 
-    private const val INITIAL_PRE_CLICK_DELAY_MS = 5_000L
-    private const val MOCHA_PRE_CLICK_DELAY_MS = 10_000L
+    private const val INITIAL_PRE_CLICK_DELAY_MS = 4_000L
     private const val CONSECUTIVE_CLICK_COUNT = 3
-    private const val CONSECUTIVE_CLICK_INTERVAL_MS = 2_500L
+    private const val CONSECUTIVE_CLICK_INTERVAL_MS = 1_500L
     private const val POST_CLICKS_WAIT_MS = 22_000L
-    private const val FOLDER_POST_CLICKS_WAIT_MS = 35_000L
-    private const val MAX_EXTRA_RECOVERY_CLICKS = 2
     private const val AKIRA_WAIT_TIMEOUT_MS = 45_000L
     private const val VIKING_WAIT_TIMEOUT_MS = 45_000L
-    private const val FILEKEEPER_WAIT_TIMEOUT_MS = 35_000L
+    private const val FILEKEEPER_WAIT_TIMEOUT_MS = 45_000L
 
     private val renewalMutex = Mutex()
 
@@ -122,12 +118,7 @@ object OnDemandLinkRenewer {
     }
 
     private sealed class MochaPrecheck {
-        data class SingleFile(
-            val fileName: String,
-            val isPkg: Boolean,
-            val resolvedUrl: String
-        ) : MochaPrecheck()
-
+        data class SingleFile(val fileName: String, val isPkg: Boolean, val resolvedUrl: String) : MochaPrecheck()
         data class Folder(val resolvedUrl: String) : MochaPrecheck()
         data class RateLimited(val reason: String) : MochaPrecheck()
         data class Unavailable(val reason: String) : MochaPrecheck()
@@ -227,19 +218,19 @@ object OnDemandLinkRenewer {
             logInfo(context, "Tentando Filekeeper: $fkUrl")
             val res = resolveFilekeeper(context, fkUrl, originUrl, req)
             if (res.success) return res
+            lastError = res.error
+        }
+
+        row.vikingUrl?.let { vkUrl ->
+            logInfo(context, "Tentando VikingFile: $vkUrl")
+            val res = resolveViking(context, vkUrl, req)
+            if (res.success) return res
             if (res.error.isNotBlank()) lastError = res.error
         }
 
         row.akiraUrl?.let { akUrl ->
             logInfo(context, "Tentando AkiraBox: $akUrl")
             val res = resolveAkira(context, akUrl, originUrl)
-            if (res.success) return res
-            if (res.error.isNotBlank()) lastError = res.error
-        }
-
-        row.vikingUrl?.let { vkUrl ->
-            logInfo(context, "Tentando VikingFile: $vkUrl")
-            val res = resolveViking(context, vkUrl, req)
             if (res.success) return res
             if (res.error.isNotBlank()) lastError = res.error
         }
@@ -408,7 +399,7 @@ object OnDemandLinkRenewer {
         return files
     }
 
-    private fun extractDirectPostHostEntries(doc: Document): List<CandidateFileRow> {
+    private fun extractDirectPostHostEntries(doc: org.jsoup.nodes.Document): List<CandidateFileRow> {
         val candidateAnchors = doc.select(
             "a.spsx-cta[href], a.spsx-btn[href], a.spsx-host[href], " +
                 ".spsx-ph-act a[href], .entry-content a[href], article a[href]"
@@ -589,114 +580,7 @@ object OnDemandLinkRenewer {
         }
     }
 
-    // ==================== RESOLVEDOR 2: AKIRABOX ====================
-
-    private suspend fun resolveAkira(
-        context: Context,
-        akiraUrl: String,
-        originUrl: String
-    ): RenewResult {
-        val check = inspectAkiraShare(akiraUrl)
-        if (check is AkiraPrecheck.Unavailable) {
-            return RenewResult(success = false, error = "AkiraBox indisponível (${check.reason})")
-        }
-        return resolveAkiraInWebView(context, akiraUrl, originUrl)
-    }
-
-    private fun extractJsonSegmentAfter(text: String, prefix: String, openCh: Char, closeCh: Char): String? {
-        val startIdx = text.indexOf(prefix)
-        if (startIdx < 0) return null
-        val jsonStart = startIdx + prefix.length - 1
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (i in jsonStart until text.length) {
-            val ch = text[i]
-            if (escaped) {
-                escaped = false
-                continue
-            }
-            if (ch == '\\') {
-                escaped = true
-                continue
-            }
-            if (ch == '"') {
-                inString = !inString
-                continue
-            }
-            if (!inString) {
-                if (ch == openCh) depth++
-                else if (ch == closeCh) {
-                    depth--
-                    if (depth == 0) return text.substring(jsonStart, i + 1)
-                }
-            }
-        }
-        return null
-    }
-
-    private suspend fun inspectAkiraShare(akiraUrl: String): AkiraPrecheck? = withContext(Dispatchers.IO) {
-        try {
-            val conn = (URL(akiraUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", BROWSER_USER_AGENT)
-                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            }
-            val html: String = try {
-                val code = conn.responseCode
-                if (code in 400..499) return@withContext AkiraPrecheck.Unavailable("HTTP $code")
-                if (code !in 200..299) return@withContext null
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } finally {
-                conn.disconnect()
-            }
-
-            val normalized = html.replace("\\\"", "\"")
-            if (normalized.contains("\"password\":true", ignoreCase = true) ||
-                normalized.contains("enter password to access", ignoreCase = true)
-            ) {
-                return@withContext AkiraPrecheck.Unavailable("protegido por senha")
-            }
-
-            val itemsJson = extractJsonSegmentAfter(normalized, "\"items\":[", '[', ']')
-            if (!itemsJson.isNullOrBlank()) {
-                val arr = runCatching { JSONArray(itemsJson) }.getOrNull()
-                if (arr != null) return@withContext AkiraPrecheck.Folder
-            }
-
-            val fileJson = extractJsonSegmentAfter(normalized, "\"file\":{", '{', '}')
-            if (!fileJson.isNullOrBlank()) {
-                return@withContext AkiraPrecheck.SingleFile
-            }
-
-            val doc = runCatching { Jsoup.parse(html) }.getOrNull()
-            val titleLower = doc?.title()?.lowercase().orEmpty()
-            val bodyLower = doc?.body()?.text()?.lowercase().orEmpty()
-            if (titleLower == "not found" ||
-                titleLower.contains("404") ||
-                titleLower.contains("file not found") ||
-                titleLower.contains("page not found") ||
-                titleLower.contains("not found - akira") ||
-                titleLower.contains("not found | akira") ||
-                bodyLower.contains("this file is unavailable") ||
-                bodyLower.contains("file was removed") ||
-                bodyLower.contains("has been deleted") ||
-                bodyLower.contains("file does not exist") ||
-                bodyLower.contains("this folder is unavailable")
-            ) {
-                return@withContext AkiraPrecheck.Unavailable("link indisponível")
-            }
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    // ==================== RESOLVEDOR 3: VIKINGFILE ====================
+    // ==================== RESOLVEDOR 2: VIKINGFILE ====================
 
     private suspend fun resolveViking(
         context: Context,
@@ -710,11 +594,59 @@ object OnDemandLinkRenewer {
         if (check is VikingFileResolver.PrecheckResult.SingleFile && !check.isPkg) {
             return RenewResult(success = false, error = "VikingFile não é PKG (${check.fileName})")
         }
-        val fallbackName = (check as? VikingFileResolver.PrecheckResult.SingleFile)?.fileName
-            ?.takeIf { it.isNotBlank() }
-            ?: req.fileName
         val mirror = VikingFileResolver.resolveMirrorNoReferer(vikingUrl)
-        return resolveVikingInWebView(context, mirror.resolvedUrl, fallbackName)
+        return resolveVikingInWebView(context, mirror.resolvedUrl, req.fileName)
+    }
+
+    // ==================== RESOLVEDOR 3: AKIRABOX ====================
+
+    private suspend fun resolveAkira(
+        context: Context,
+        akiraUrl: String,
+        originUrl: String
+    ): RenewResult {
+        val check = inspectAkiraShare(akiraUrl)
+        if (check is AkiraPrecheck.Unavailable) {
+            return RenewResult(success = false, error = "AkiraBox indisponível (${check.reason})")
+        }
+        return resolveAkiraInWebView(context, akiraUrl, originUrl)
+    }
+
+    private suspend fun inspectAkiraShare(akiraUrl: String): AkiraPrecheck? = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL(akiraUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            }
+            try {
+                val code = conn.responseCode
+                if (code == 404 || code == 410) return@withContext AkiraPrecheck.Unavailable("HTTP $code")
+                if (code !in 200..299) return@withContext null
+                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                val lower = html.lowercase()
+                if (lower.contains("this file is unavailable") ||
+                    lower.contains("has been deleted") ||
+                    lower.contains("file not found") ||
+                    lower.contains("file does not exist")
+                ) {
+                    return@withContext AkiraPrecheck.Unavailable("arquivo removido")
+                }
+                if (lower.contains("\"password\":true") || lower.contains("enter password to access")) {
+                    return@withContext AkiraPrecheck.Unavailable("protegido por senha")
+                }
+                if (Regex("\"items\"\\s*:\\s*\\[\\s*\\{").containsMatchIn(html)) return@withContext AkiraPrecheck.Folder
+                if (Regex("\"file\"\\s*:\\s*\\{").containsMatchIn(html)) return@withContext AkiraPrecheck.SingleFile
+                null
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // ==================== RESOLVEDOR 4: MOCHA ====================
@@ -725,58 +657,38 @@ object OnDemandLinkRenewer {
         originUrl: String,
         req: RenewRequest
     ): RenewResult {
-        val check = checkMochaShare(mochaUrl, originUrl)
-        if (check is MochaPrecheck.RateLimited) {
-            return RenewResult(success = false, error = "Mocha atingiu limite temporário (${check.reason}).")
-        }
-        if (check is MochaPrecheck.Unavailable) {
-            return RenewResult(success = false, error = "Mocha indisponível (${check.reason})")
-        }
-        if (check is MochaPrecheck.SingleFile && !check.isPkg) {
-            return RenewResult(success = false, error = "Mocha não é PKG (${check.fileName})")
-        }
-
-        val targetMochaUrl = when (check) {
-            is MochaPrecheck.Folder -> check.resolvedUrl
-            is MochaPrecheck.SingleFile -> check.resolvedUrl
-            null -> {
-                when (val directRes = resolveMochaShareUrl(mochaUrl, originUrl)) {
-                    is MochaUrlResolution.Resolved -> directRes.url
-                    is MochaUrlResolution.RateLimited ->
-                        return RenewResult(success = false, error = "Mocha atingiu limite temporário (${directRes.reason}).")
-                    is MochaUrlResolution.Unavailable ->
-                        return RenewResult(success = false, error = "Mocha indisponível (${directRes.reason})")
-                    MochaUrlResolution.Unresolved -> mochaUrl
+        val check = inspectMochaShare(mochaUrl, originUrl)
+        val targetUrl = when (check) {
+            is MochaPrecheck.Unavailable ->
+                return RenewResult(success = false, error = "Mocha indisponível (${check.reason})")
+            is MochaPrecheck.RateLimited ->
+                return RenewResult(success = false, error = "Mocha atingiu limite temporário (${check.reason})")
+            is MochaPrecheck.SingleFile -> {
+                if (!check.isPkg) {
+                    return RenewResult(success = false, error = "Mocha não é PKG (${check.fileName})")
                 }
+                check.resolvedUrl
             }
+            is MochaPrecheck.Folder ->
+                return resolveMochaFolderInWebView(context, check.resolvedUrl, originUrl, req)
+            null -> mochaUrl
         }
-
-        return if (check is MochaPrecheck.Folder) {
-            resolveMochaFolderInWebView(context, targetMochaUrl, originUrl, req)
-        } else {
-            resolveMochaSingleInWebView(context, targetMochaUrl, originUrl)
-        }
+        return resolveMochaSingleInWebView(context, targetUrl, originUrl)
     }
 
     private suspend fun resolveMochaShareUrl(
         rawUrl: String,
-        referer: String?
+        referer: String? = null
     ): MochaUrlResolution = withContext(Dispatchers.IO) {
-        val initialHost = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
-        if (initialHost.contains("mocha")) {
-            return@withContext MochaUrlResolution.Resolved(rawUrl)
-        }
+        val trimmed = rawUrl.trim()
+        val initialHost = runCatching { Uri.parse(trimmed).host?.lowercase().orEmpty() }.getOrDefault("")
+        if (initialHost.contains("mocha")) return@withContext MochaUrlResolution.Resolved(trimmed)
 
-        var current = rawUrl
-        var retriedAfter429 = false
+        var current = trimmed
         var hop = 0
-        while (hop < 4) {
+        var retriedAfter429 = false
+        while (hop < 5) {
             currentCoroutineContext().ensureActive()
-            val currentHost = runCatching { Uri.parse(current).host?.lowercase().orEmpty() }.getOrDefault("")
-            if (currentHost.contains("mocha")) {
-                return@withContext MochaUrlResolution.Resolved(current)
-            }
-
             var retryDelayMs = 0L
             val result: MochaUrlResolution? = try {
                 val conn = (URL(current).openConnection() as HttpURLConnection).apply {
@@ -799,7 +711,7 @@ object OnDemandLinkRenewer {
                             retryDelayMs = waitMs
                             null
                         } else {
-                            MochaUrlResolution.RateLimited("HTTP 429 no redirecionador (/go/mocha)")
+                            MochaUrlResolution.RateLimited("HTTP 429 no redirecionador SuperPSX (/go/mocha)")
                         }
                     } else if (code in 300..399) {
                         val loc = conn.getHeaderField("Location")?.trim().orEmpty()
@@ -818,6 +730,8 @@ object OnDemandLinkRenewer {
                 } finally {
                     conn.disconnect()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 MochaUrlResolution.Unresolved
             }
@@ -845,14 +759,17 @@ object OnDemandLinkRenewer {
             val shareIdx = segments.indexOfFirst { it.equals("share", ignoreCase = true) }
             return if (shareIdx >= 0 && shareIdx + 1 < segments.size) segments[shareIdx + 1] else segments.lastOrNull()
         }
-        val goMochaIdx = segments.indexOfFirst { it.equals("mocha", ignoreCase = true) }
-        if (goMochaIdx >= 0 && goMochaIdx + 1 < segments.size) {
-            return segments[goMochaIdx + 1]
+        val goIdx = segments.indexOfFirst { it.equals("go", ignoreCase = true) }
+        if (goIdx >= 0 && goIdx + 2 < segments.size && segments[goIdx + 1].equals("mocha", ignoreCase = true)) {
+            return segments[goIdx + 2]
         }
         return null
     }
 
-    private suspend fun checkMochaShare(mochaUrl: String, referer: String?): MochaPrecheck? = withContext(Dispatchers.IO) {
+    private suspend fun inspectMochaShare(
+        mochaUrl: String,
+        referer: String? = null
+    ): MochaPrecheck? = withContext(Dispatchers.IO) {
         val resolvedUrl = when (val res = resolveMochaShareUrl(mochaUrl, referer)) {
             is MochaUrlResolution.Resolved -> res.url
             is MochaUrlResolution.RateLimited -> return@withContext MochaPrecheck.RateLimited(res.reason)
@@ -891,6 +808,8 @@ object OnDemandLinkRenewer {
             } finally {
                 conn.disconnect()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -924,8 +843,6 @@ object OnDemandLinkRenewer {
             webView.layout(0, 0, w, h)
         }
 
-        webView.isVerticalScrollBarEnabled = true
-        webView.isHorizontalScrollBarEnabled = false
         webView.isFocusable = false
         webView.isFocusableInTouchMode = false
         val defaultUa = webView.settings.userAgentString
@@ -945,101 +862,13 @@ object OnDemandLinkRenewer {
             useWideViewPort = true
             loadWithOverviewMode = true
             mediaPlaybackRequiresUserGesture = true
-            javaScriptCanOpenWindowsAutomatically = true
-            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         return webView
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun handleSilentPopupWindow(
-        webContext: Context,
-        resultMsg: Message?,
-        originHost: String = "",
-        sessionAllowedHosts: Set<String> = emptySet(),
-        blockSuperPsx: Boolean = false,
-        onUrlCaptured: (String, String?) -> Unit
-    ): Boolean {
-        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-        val popup = WebView(webContext)
-        popup.settings.javaScriptEnabled = false
-        val destroyed = AtomicBoolean(false)
-
-        fun destroyPopupSoon() {
-            if (!destroyed.compareAndSet(false, true)) return
-            popup.post { runCatching { popup.stopLoading(); popup.destroy() } }
-        }
-
-        popup.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-            val safeUrl = url.orEmpty().trim()
-            if (safeUrl.isNotBlank() &&
-                !safeUrl.contains("hyperdownloadmanager", ignoreCase = true) &&
-                (
-                    isNonPkgDownload(safeUrl, contentDisposition) ||
-                        looksLikePkgUrl(safeUrl, contentDisposition) ||
-                        safeUrl.contains("/download", ignoreCase = true) ||
-                        safeUrl.contains("fetchio", ignoreCase = true) ||
-                        mimeType.orEmpty().contains("octet-stream", ignoreCase = true)
-                    )
-            ) {
-                onUrlCaptured(safeUrl, contentDisposition)
-            }
-            destroyPopupSoon()
-        }
-
-        popup.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val url = request?.url?.toString()?.trim().orEmpty()
-                if (url.contains("hyperdownloadmanager", ignoreCase = true)) {
-                    destroyPopupSoon()
-                    return true
-                }
-                if (url.isNotBlank() && (isNonPkgDownload(url) || looksLikePkgUrl(url))) {
-                    onUrlCaptured(url, null)
-                    destroyPopupSoon()
-                    return true
-                }
-                if (blockSuperPsx && url.contains("superpsx", ignoreCase = true)) {
-                    destroyPopupSoon()
-                    return true
-                }
-                if (url.isNotBlank() && isDomainPermitted(url, originHost, sessionAllowedHosts)) {
-                    return false
-                }
-                destroyPopupSoon()
-                return true
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                val safeUrl = url.orEmpty().trim()
-                if (safeUrl.contains("hyperdownloadmanager", ignoreCase = true)) {
-                    destroyPopupSoon()
-                    return
-                }
-                if (safeUrl.isNotBlank() && (isNonPkgDownload(safeUrl) || looksLikePkgUrl(safeUrl))) {
-                    onUrlCaptured(safeUrl, null)
-                    destroyPopupSoon()
-                    return
-                }
-                if (blockSuperPsx && safeUrl.contains("superpsx", ignoreCase = true)) {
-                    destroyPopupSoon()
-                    return
-                }
-                if (safeUrl.isNotBlank() && !isDomainPermitted(safeUrl, originHost, sessionAllowedHosts)) {
-                    destroyPopupSoon()
-                }
-            }
-        }
-        popup.postDelayed({ destroyPopupSoon() }, 12_000L)
-        transport.webView = popup
-        resultMsg.sendToTarget()
-        return true
     }
 
     private suspend fun runHosterWebViewSession(
@@ -1052,8 +881,8 @@ object OnDemandLinkRenewer {
         fallbackName: String = "download.pkg",
         driver: suspend (
             webView: WebView,
-            pageLoading: AtomicBoolean,
             outcomeDeferred: CompletableDeferred<HosterOutcome>,
+            pageLoading: AtomicBoolean,
             completeDownload: (String, String?) -> Unit
         ) -> Unit
     ): RenewResult = withContext(Dispatchers.Main) {
@@ -1072,7 +901,6 @@ object OnDemandLinkRenewer {
         )
 
         val webView = createConfiguredWebView(context)
-        val webContext = webView.context
         fun completeDownload(url: String, contentDisposition: String? = null) {
             if (outcomeDeferred.isCompleted) return
             val clean = url.trim()
@@ -1090,25 +918,13 @@ object OnDemandLinkRenewer {
         try {
             webView.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean = true
-                override fun onCreateWindow(
-                    view: WebView?,
-                    isDialog: Boolean,
-                    isUserGesture: Boolean,
-                    resultMsg: Message?
-                ): Boolean = handleSilentPopupWindow(
-                    webContext = webContext,
-                    resultMsg = resultMsg,
-                    originHost = originHost,
-                    sessionAllowedHosts = sessionAllowedHosts,
-                    blockSuperPsx = blockSuperPsx
-                ) { url, disp -> completeDownload(url, disp) }
+                override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
             }
             webView.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                 if (url.isNullOrBlank() || url.contains("hyperdownloadmanager", ignoreCase = true)) return@setDownloadListener
                 if (isNonPkgDownload(url, contentDisposition) ||
                     looksLikePkgUrl(url, contentDisposition) ||
                     url.contains("/download", ignoreCase = true) ||
-                    url.contains("fetchio", ignoreCase = true) ||
                     mimeType.orEmpty().contains("octet-stream", ignoreCase = true)
                 ) {
                     completeDownload(url, contentDisposition)
@@ -1161,7 +977,6 @@ object OnDemandLinkRenewer {
                         return true
                     }
                     if (request?.isForMainFrame == false) return false
-                    if (allowFilekeeperIntermediate && urlString.contains("filekeeper.net", ignoreCase = true)) return false
                     if (blockSuperPsx && urlString.contains("superpsx", ignoreCase = true)) return true
                     return !isDomainPermitted(urlString, originHost, sessionAllowedHosts)
                 }
@@ -1204,7 +1019,6 @@ object OnDemandLinkRenewer {
                     pageLoading.set(false)
                     if (safeUrl.isNotBlank() &&
                         !looksLikePkgUrl(safeUrl) &&
-                        !safeUrl.trimEnd('/').endsWith("/downloads", ignoreCase = true) &&
                         !(blockSuperPsx && safeUrl.contains("superpsx", ignoreCase = true)) &&
                         isDomainPermitted(safeUrl, originHost, sessionAllowedHosts)
                     ) {
@@ -1230,25 +1044,20 @@ object OnDemandLinkRenewer {
             }
 
             var waitLoadMs = 0L
-            while ((pageLoading.get() || !hasOriginHopped.get()) && waitLoadMs < 25_000L && !outcomeDeferred.isCompleted) {
+            while ((pageLoading.get() || !hasOriginHopped.get()) && waitLoadMs < 20_000L && !outcomeDeferred.isCompleted) {
                 currentCoroutineContext().ensureActive()
                 delay(300L)
                 waitLoadMs += 300L
             }
 
             if (!outcomeDeferred.isCompleted) {
-                driver(webView, pageLoading, outcomeDeferred, ::completeDownload)
+                driver(webView, outcomeDeferred, pageLoading, ::completeDownload)
             }
 
             val outcome = if (outcomeDeferred.isCompleted) outcomeDeferred.await() else null
-            val effectiveReferer = if (blockSuperPsx) {
-                ""
-            } else {
-                currentPageUrl.takeUnless { it.contains("superpsx", ignoreCase = true) }.orEmpty()
-            }
             return@withContext finalizeOutcome(
                 outcome = outcome,
-                refererUrl = effectiveReferer,
+                refererUrl = currentPageUrl.takeUnless { it.contains("superpsx", ignoreCase = true) }.orEmpty(),
                 hostUsed = hostLabel,
                 fallbackName = fallbackName
             )
@@ -1272,7 +1081,7 @@ object OnDemandLinkRenewer {
         targetUrl = filekeeperUrl,
         originUrl = originUrl,
         hostLabel = "Filekeeper"
-    ) { webView, _, outcomeDeferred, _ ->
+    ) { webView, outcomeDeferred, _, _ ->
         var elapsed = 0L
         var clickCount = 0
         var lastClickElapsed = -3_000L
@@ -1292,8 +1101,7 @@ object OnDemandLinkRenewer {
                 }
                 "NEED_VERIFY" -> {
                     if (elapsed == 8_000L || elapsed == 20_000L) {
-                        val coords = evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS)
-                        if (coords.isNotBlank()) dispatchNativeTapOnWebView(webView, coords)
+                        dispatchNativeTapOnWebView(webView, evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS))
                     }
                 }
             }
@@ -1313,7 +1121,7 @@ object OnDemandLinkRenewer {
         hostLabel = "VikingFile",
         blockSuperPsx = true,
         fallbackName = fallbackFileName
-    ) { webView, pageLoading, outcomeDeferred, completeDownload ->
+    ) { webView, outcomeDeferred, pageLoading, completeDownload ->
         var elapsed = 0L
         var captchaErrorRetries = 0
         while (elapsed < VIKING_WAIT_TIMEOUT_MS && !outcomeDeferred.isCompleted) {
@@ -1336,7 +1144,6 @@ object OnDemandLinkRenewer {
                     val errTxt = probe.removePrefix("CAPTCHA_ERROR|").trim()
                     if (captchaErrorRetries < 2) {
                         captchaErrorRetries++
-                        logInfo(context, "VikingFile $errTxt — recarregando desafio Turnstile ($captchaErrorRetries/2)...")
                         pageLoading.set(true)
                         webView.loadUrl(vikingUrl)
                         var reloadWaitMs = 0L
@@ -1355,14 +1162,14 @@ object OnDemandLinkRenewer {
                         val coords = evaluateJsResult(webView, GET_VIKING_TURNSTILE_TAP_COORDS_JS)
                         if (coords.isNotBlank()) {
                             delay(100L)
-                            val settledCoords = evaluateJsResult(webView, GET_VIKING_TURNSTILE_TAP_COORDS_JS).ifBlank { coords }
-                            dispatchNativeTapOnWebView(webView, settledCoords)
+                            val settled = evaluateJsResult(webView, GET_VIKING_TURNSTILE_TAP_COORDS_JS).ifBlank { coords }
+                            dispatchNativeTapOnWebView(webView, settled)
                             delay(450L)
                             if (!outcomeDeferred.isCompleted &&
                                 evaluateJsResult(webView, VikingFileResolver.PROBE_VIKING_JS) == "NEED_VERIFY"
                             ) {
-                                val retryCoords = evaluateJsResult(webView, GET_VIKING_TURNSTILE_TAP_COORDS_JS).ifBlank { settledCoords }
-                                dispatchNativeTapOnWebView(webView, retryCoords)
+                                val retry = evaluateJsResult(webView, GET_VIKING_TURNSTILE_TAP_COORDS_JS).ifBlank { settled }
+                                dispatchNativeTapOnWebView(webView, retry)
                             }
                         }
                     }
@@ -1382,7 +1189,7 @@ object OnDemandLinkRenewer {
         targetUrl = akiraUrl,
         originUrl = originUrl,
         hostLabel = "AkiraBox"
-    ) { webView, pageLoading, outcomeDeferred, completeDownload ->
+    ) { webView, outcomeDeferred, pageLoading, completeDownload ->
         var elapsed = 0L
         var clickedReadyOnce = false
         var sawCountdown = false
@@ -1405,17 +1212,19 @@ object OnDemandLinkRenewer {
                     completeDownload(probe.removePrefix("READY_URL|").trim(), null)
                     break
                 }
-                probe == "READY_CLICK" && !clickedReadyOnce -> {
-                    noWidgetElapsedMs = 0L
-                    clickedReadyOnce = true
-                    evaluateJsResult(webView, CLICK_AKIRA_DOWNLOAD_JS)
-                }
                 probe.startsWith("ALERT|") -> {
                     noWidgetElapsedMs = 0L
                     val alertMsg = probe.removePrefix("ALERT|").trim()
                     val lowerAlert = alertMsg.lowercase()
-                    if (lowerAlert.contains("unavailable") ||
-                        lowerAlert.contains("not found") ||
+                    if (lowerAlert.contains("too many") ||
+                        lowerAlert.contains("rate limit") ||
+                        lowerAlert.contains("slow down")
+                    ) {
+                        outcomeDeferred.complete(HosterOutcome.RateLimited)
+                        break
+                    } else if (lowerAlert.contains("not found") ||
+                        lowerAlert.contains("unavailable") ||
+                        lowerAlert.contains("removed") ||
                         lowerAlert.contains("deleted") ||
                         lowerAlert.contains("expired")
                     ) {
@@ -1423,18 +1232,29 @@ object OnDemandLinkRenewer {
                         break
                     }
                 }
+                probe == "READY_CLICK" && !clickedReadyOnce -> {
+                    noWidgetElapsedMs = 0L
+                    clickedReadyOnce = true
+                    evaluateJsResult(webView, CLICK_AKIRA_DOWNLOAD_JS)
+                }
+                probe == "COUNTDOWN" -> {
+                    sawCountdown = true
+                    noWidgetElapsedMs = 0L
+                }
                 probe == "NEED_VERIFY" -> {
                     noWidgetElapsedMs = 0L
                     if (elapsed == 8_000L || elapsed == 20_000L) {
                         val coords = evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS)
                         if (coords.isNotBlank()) {
                             delay(100L)
-                            val settledCoords = evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS).ifBlank { coords }
-                            dispatchNativeTapOnWebView(webView, settledCoords)
+                            val settled = evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS).ifBlank { coords }
+                            dispatchNativeTapOnWebView(webView, settled)
                             delay(450L)
-                            if (!outcomeDeferred.isCompleted && evaluateJsResult(webView, PROBE_AKIRA_JS) == "NEED_VERIFY") {
-                                val retryCoords = evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS).ifBlank { settledCoords }
-                                dispatchNativeTapOnWebView(webView, retryCoords)
+                            if (!outcomeDeferred.isCompleted &&
+                                evaluateJsResult(webView, PROBE_AKIRA_JS) == "NEED_VERIFY"
+                            ) {
+                                val retry = evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS).ifBlank { settled }
+                                dispatchNativeTapOnWebView(webView, retry)
                             }
                         }
                     }
@@ -1448,7 +1268,6 @@ object OnDemandLinkRenewer {
                         noWidgetElapsedMs = 0L
                         sawCountdown = false
                         clickedReadyOnce = false
-                        logInfo(context, "AkiraBox: widget Turnstile ausente/resetado; recarregando...")
                         pageLoading.set(true)
                         webView.loadUrl(akiraUrl)
                         var reloadWaitMs = 0L
@@ -1459,10 +1278,6 @@ object OnDemandLinkRenewer {
                         }
                         continue
                     }
-                }
-                probe == "COUNTDOWN" -> {
-                    sawCountdown = true
-                    noWidgetElapsedMs = 0L
                 }
                 else -> {
                     noWidgetElapsedMs = 0L
@@ -1483,7 +1298,7 @@ object OnDemandLinkRenewer {
         originUrl = originUrl,
         hostLabel = "Mocha",
         allowFilekeeperIntermediate = true
-    ) { webView, _, outcomeDeferred, _ ->
+    ) { webView, outcomeDeferred, _, _ ->
         var readyWaitMs = 0L
         var turnstileOpen = false
         while (readyWaitMs < 20_000L && !outcomeDeferred.isCompleted) {
@@ -1507,30 +1322,12 @@ object OnDemandLinkRenewer {
             readyWaitMs += 400L
         }
 
-        suspend fun triggerMochaClick(): String {
-            val initialProbe = evaluateJsResult(webView, GET_HOSTER_BUTTON_TAP_COORDS_JS)
-            if (initialProbe == "TURNSTILE_ALREADY_OPEN") return "TURNSTILE_ALREADY_OPEN"
-            if (initialProbe.contains('|')) {
-                delay(120L)
-                val settled = evaluateJsResult(webView, GET_HOSTER_BUTTON_TAP_COORDS_JS)
-                if (settled == "TURNSTILE_ALREADY_OPEN") return "TURNSTILE_ALREADY_OPEN"
-                val target = if (settled.contains('|')) settled else initialProbe
-                val label = target.substringBefore('|').ifBlank { "btn" }
-                val coords = target.substringAfter('|').trim()
-                if (coords.contains(',')) {
-                    dispatchNativeTapOnWebView(webView, coords)
-                    return "TAPPED_${label}_$coords"
-                }
-            }
-            return evaluateJsResult(webView, CLICK_HOSTER_BUTTON_JS)
-        }
-
         if (!outcomeDeferred.isCompleted && !turnstileOpen) {
-            val early = withTimeoutOrNull(MOCHA_PRE_CLICK_DELAY_MS) { outcomeDeferred.await() }
+            val early = withTimeoutOrNull(INITIAL_PRE_CLICK_DELAY_MS) { outcomeDeferred.await() }
             if (early == null) {
                 for (clickIdx in 1..CONSECUTIVE_CLICK_COUNT) {
                     if (outcomeDeferred.isCompleted) break
-                    val res = triggerMochaClick()
+                    val res = evaluateJsResult(webView, CLICK_HOSTER_BUTTON_JS)
                     if (res == "TURNSTILE_ALREADY_OPEN") break
                     if (clickIdx < CONSECUTIVE_CLICK_COUNT) {
                         val hit = withTimeoutOrNull(CONSECUTIVE_CLICK_INTERVAL_MS) { outcomeDeferred.await() }
@@ -1552,14 +1349,13 @@ object OnDemandLinkRenewer {
                         outcomeDeferred.complete(HosterOutcome.RateLimited)
                         break
                     }
-                    "TURNSTILE_OPEN" -> if (elapsed == 7_500L || elapsed == 15_000L) {
-                        val coords = evaluateJsResult(webView, GET_MOCHA_TURNSTILE_TAP_COORDS_JS)
-                        if (coords.isNotBlank()) dispatchNativeTapOnWebView(webView, coords)
+                    "TURNSTILE_OPEN" -> if (elapsed == 5_000L || elapsed == 12_500L) {
+                        dispatchNativeTapOnWebView(webView, evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS))
                     }
                     "TURNSTILE_ERR" -> break
-                    "READY" -> if ((elapsed == 7_500L || elapsed == 15_000L) && recovery < MAX_EXTRA_RECOVERY_CLICKS) {
+                    "READY" -> if (recovery < 2) {
                         recovery++
-                        triggerMochaClick()
+                        evaluateJsResult(webView, CLICK_HOSTER_BUTTON_JS)
                     }
                 }
             }
@@ -1577,7 +1373,7 @@ object OnDemandLinkRenewer {
         originUrl = originUrl,
         hostLabel = "Mocha Pasta",
         fallbackName = req.fileName
-    ) { webView, _, outcomeDeferred, _ ->
+    ) { webView, outcomeDeferred, _, _ ->
         var readyWaitMs = 0L
         var ready = false
         while (readyWaitMs < 20_000L && !outcomeDeferred.isCompleted) {
@@ -1607,52 +1403,21 @@ object OnDemandLinkRenewer {
             delay(350L)
         }
 
-        val tapCoordsScript = buildGetBestMochaFolderEntryTapCoordsJs(req)
         val clickScript = buildClickBestMochaFolderEntryJs(req)
-
-        suspend fun triggerFolderEntryClick(): String {
-            val initialProbe = evaluateJsResult(webView, tapCoordsScript)
-            if (initialProbe == "TURNSTILE_ALREADY_OPEN" ||
-                initialProbe == "ENTRY_NOT_FOUND" ||
-                initialProbe == "ENTRY_DISABLED"
-            ) {
-                return initialProbe
-            }
-            if (initialProbe.startsWith("TAP|")) {
-                delay(120L)
-                val settled = evaluateJsResult(webView, tapCoordsScript)
-                if (settled == "TURNSTILE_ALREADY_OPEN" ||
-                    settled == "ENTRY_NOT_FOUND" ||
-                    settled == "ENTRY_DISABLED"
-                ) {
-                    return settled
-                }
-                val target = if (settled.startsWith("TAP|")) settled else initialProbe
-                val coords = target.removePrefix("TAP|").trim()
-                if (coords.contains(',')) {
-                    dispatchNativeTapOnWebView(webView, coords)
-                    return "TAPPED_FOLDER_ENTRY_$coords"
-                }
-            }
-            return evaluateJsResult(webView, clickScript)
-        }
-
-        val preWait = withTimeoutOrNull(MOCHA_PRE_CLICK_DELAY_MS) { outcomeDeferred.await() }
-        if (preWait == null) {
-            for (clickIdx in 1..CONSECUTIVE_CLICK_COUNT) {
-                if (outcomeDeferred.isCompleted) break
-                val res = triggerFolderEntryClick()
-                if (res == "TURNSTILE_ALREADY_OPEN" || res == "ENTRY_NOT_FOUND") break
-                if (clickIdx < CONSECUTIVE_CLICK_COUNT) {
-                    val hit = withTimeoutOrNull(CONSECUTIVE_CLICK_INTERVAL_MS) { outcomeDeferred.await() }
-                    if (hit != null) break
-                }
+        delay(INITIAL_PRE_CLICK_DELAY_MS)
+        for (clickIdx in 1..CONSECUTIVE_CLICK_COUNT) {
+            if (outcomeDeferred.isCompleted) break
+            val res = evaluateJsResult(webView, clickScript)
+            if (res == "TURNSTILE_ALREADY_OPEN" || res == "ENTRY_NOT_FOUND") break
+            if (clickIdx < CONSECUTIVE_CLICK_COUNT) {
+                val hit = withTimeoutOrNull(CONSECUTIVE_CLICK_INTERVAL_MS) { outcomeDeferred.await() }
+                if (hit != null) break
             }
         }
 
         var elapsed = 0L
         var recovery = 0
-        while (elapsed < FOLDER_POST_CLICKS_WAIT_MS && !outcomeDeferred.isCompleted) {
+        while (elapsed < POST_CLICKS_WAIT_MS && !outcomeDeferred.isCompleted) {
             currentCoroutineContext().ensureActive()
             delay(500L)
             elapsed += 500L
@@ -1662,14 +1427,13 @@ object OnDemandLinkRenewer {
                         outcomeDeferred.complete(HosterOutcome.RateLimited)
                         break
                     }
-                    "TURNSTILE_OPEN" -> if (elapsed == 7_500L || elapsed == 15_000L) {
-                        val coords = evaluateJsResult(webView, GET_MOCHA_TURNSTILE_TAP_COORDS_JS)
-                        if (coords.isNotBlank()) dispatchNativeTapOnWebView(webView, coords)
+                    "TURNSTILE_OPEN" -> if (elapsed == 5_000L || elapsed == 12_500L) {
+                        dispatchNativeTapOnWebView(webView, evaluateJsResult(webView, GET_AKIRA_TURNSTILE_TAP_COORDS_JS))
                     }
                     "TURNSTILE_ERR" -> break
-                    "READY" -> if ((elapsed == 7_500L || elapsed == 15_000L) && recovery < MAX_EXTRA_RECOVERY_CLICKS) {
+                    "READY" -> if (recovery < 2) {
                         recovery++
-                        triggerFolderEntryClick()
+                        evaluateJsResult(webView, clickScript)
                     }
                 }
             }
@@ -1884,73 +1648,43 @@ object OnDemandLinkRenewer {
         return clean.endsWith(".pkg") || lower.contains(".pkg?") || lower.contains("%2epkg") || disp.contains(".pkg")
     }
 
-    private fun buildBestMochaFolderEntryFinderJs(req: RenewRequest): String {
+    private fun buildClickBestMochaFolderEntryJs(req: RenewRequest): String {
         val qFile = JSONObject.quote(req.fileName.trim().lowercase())
         val qCusa = JSONObject.quote(req.cusa.trim().lowercase())
         val qVer = JSONObject.quote(req.version.trim().lowercase().removePrefix("v"))
         val qType = JSONObject.quote(req.type.trim().uppercase())
         return """
-            const targetFile = $qFile;
-            const targetCusa = $qCusa;
-            const targetVer = $qVer;
-            const targetType = $qType;
-            const downloadBtns = Array.from(document.querySelectorAll('button[title="Download"]'));
-            let chosen = null;
-            let bestScore = -9999;
-            for (const btn of downloadBtns) {
-                const row = btn.closest('div.flex.items-center') || btn.parentElement;
-                if (!row) continue;
-                const nameEl = row.querySelector('span.flex-1') || row.querySelector('span.truncate');
-                const rowName = ((nameEl && (nameEl.innerText || nameEl.textContent)) || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                if (!rowName || !rowName.endsWith('.pkg')) continue;
-                let score = 0;
-                if (targetFile && rowName === targetFile) score += 200;
-                if (targetFile && rowName.includes(targetFile.replace(/\.pkg$/, ''))) score += 80;
-                if (targetCusa && rowName.includes(targetCusa)) score += 40;
-                if (targetVer && rowName.includes(targetVer)) score += 20;
-                const isUpd = rowName.includes('-a010') || rowName.includes('update') || rowName.includes('patch');
-                const isDlc = rowName.includes('dlc') || rowName.includes('unlocker');
-                if (targetType === 'UPDATE') score += (isUpd ? 30 : -20);
-                else if (targetType === 'DLC') score += (isDlc ? 30 : -20);
-                else score += ((!isUpd && !isDlc) ? 30 : -20);
-                if (score > bestScore) { bestScore = score; chosen = btn; }
-            }
-        """.trimIndent()
-    }
-
-    private fun buildGetBestMochaFolderEntryTapCoordsJs(req: RenewRequest): String {
-        val finder = buildBestMochaFolderEntryFinderJs(req)
-        return """
             (function() {
                 const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
                 if (bodyText.includes('protected by cloudflare turnstile') ||
                     document.querySelector('iframe[src*="challenges.cloudflare.com"]')) {
                     return 'TURNSTILE_ALREADY_OPEN';
                 }
-                $finder
-                if (!chosen) return 'ENTRY_NOT_FOUND';
-                if (chosen.disabled) return 'ENTRY_DISABLED';
-                try { chosen.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-                const r = chosen.getBoundingClientRect();
-                if (r.width <= 4 || r.height <= 4) return 'OFFSCREEN';
-                const dpr = window.devicePixelRatio || 1;
-                const x = Math.round((r.left + r.width * 0.5) * dpr);
-                const y = Math.round((r.top + r.height * 0.5) * dpr);
-                return 'TAP|' + x + ',' + y;
-            })();
-        """.trimIndent()
-    }
-
-    private fun buildClickBestMochaFolderEntryJs(req: RenewRequest): String {
-        val finder = buildBestMochaFolderEntryFinderJs(req)
-        return """
-            (function() {
-                const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
-                if (bodyText.includes('protected by cloudflare turnstile') ||
-                    document.querySelector('iframe[src*="challenges.cloudflare.com"]')) {
-                    return 'TURNSTILE_ALREADY_OPEN';
+                const targetFile = $qFile;
+                const targetCusa = $qCusa;
+                const targetVer = $qVer;
+                const targetType = $qType;
+                const downloadBtns = Array.from(document.querySelectorAll('button[title="Download"]'));
+                let chosen = null;
+                let bestScore = -9999;
+                for (const btn of downloadBtns) {
+                    const row = btn.closest('div.flex.items-center') || btn.parentElement;
+                    if (!row) continue;
+                    const nameEl = row.querySelector('span.flex-1') || row.querySelector('span.truncate');
+                    const rowName = ((nameEl && (nameEl.innerText || nameEl.textContent)) || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                    if (!rowName || !rowName.endsWith('.pkg')) continue;
+                    let score = 0;
+                    if (targetFile && rowName === targetFile) score += 200;
+                    if (targetFile && rowName.includes(targetFile.replace(/\.pkg$/, ''))) score += 80;
+                    if (targetCusa && rowName.includes(targetCusa)) score += 40;
+                    if (targetVer && rowName.includes(targetVer)) score += 20;
+                    const isUpd = rowName.includes('-a010') || rowName.includes('update') || rowName.includes('patch');
+                    const isDlc = rowName.includes('dlc') || rowName.includes('unlocker');
+                    if (targetType === 'UPDATE') score += (isUpd ? 30 : -20);
+                    else if (targetType === 'DLC') score += (isDlc ? 30 : -20);
+                    else score += ((!isUpd && !isDlc) ? 30 : -20);
+                    if (score > bestScore) { bestScore = score; chosen = btn; }
                 }
-                $finder
                 if (!chosen) return 'ENTRY_NOT_FOUND';
                 if (chosen.disabled) return 'ENTRY_DISABLED';
                 try { chosen.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
@@ -2001,58 +1735,6 @@ object OnDemandLinkRenewer {
                 return txt.includes('download') || txt.includes('baixar') || href.includes('.pkg') || href.includes('/download');
             });
             return looseBtn ? 'READY' : 'WAITING';
-        })();
-    """.trimIndent()
-
-    private val GET_HOSTER_BUTTON_TAP_COORDS_JS = """
-        (function() {
-            if ((document.body && document.body.getAttribute('data-gt-hop') === '1') || document.getElementById('gt_hop')) return '';
-            const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
-            if (bodyText.includes('protected by cloudflare turnstile') ||
-                document.querySelector('iframe[src*="challenges.cloudflare.com"]')) {
-                return 'TURNSTILE_ALREADY_OPEN';
-            }
-            function isVisible(el) {
-                if (!el) return false;
-                const style = window.getComputedStyle(el);
-                if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-                const r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0;
-            }
-            function findTarget() {
-                const all = Array.from(document.querySelectorAll('a, button, [role="button"], input[type="button"], input[type="submit"], [onclick]'))
-                    .filter(el => el.id !== 'gt_hop' && isVisible(el));
-                const exactPriority = ['download file', 'start download', 'free download', 'download now', 'download', 'baixar'];
-                for (const wanted of exactPriority) {
-                    const match = all.find(el => (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase() === wanted);
-                    if (match) return [match, wanted];
-                }
-                const byHref = all.find(el => {
-                    const h = (el.getAttribute('href') || '').toLowerCase();
-                    return !h.includes('hyperdownloadmanager') && (h.includes('.pkg') || h.includes('/download'));
-                });
-                if (byHref) return [byHref, 'href'];
-                const byText = all.find(el => {
-                    const t = (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                    const title = (el.getAttribute('title') || '').toLowerCase();
-                    const href = (el.getAttribute('href') || '').toLowerCase();
-                    if (title.includes('download manager') || title.includes('direct link') || href.includes('hyperdownloadmanager')) return false;
-                    return t.includes('download') || t.includes('baixar') || t.includes('continue');
-                });
-                if (byText) return [byText, 'text'];
-                return null;
-            }
-            const found = findTarget();
-            if (!found) return '';
-            const el = found[0];
-            const label = found[1];
-            try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-            const r = el.getBoundingClientRect();
-            if (r.width <= 4 || r.height <= 4) return '';
-            const dpr = window.devicePixelRatio || 1;
-            const x = Math.round((r.left + r.width * 0.5) * dpr);
-            const y = Math.round((r.top + r.height * 0.5) * dpr);
-            return label + '|' + x + ',' + y;
         })();
     """.trimIndent()
 
@@ -2111,37 +1793,16 @@ object OnDemandLinkRenewer {
         (function() {
             if ((document.body && document.body.getAttribute('data-gt-hop') === '1') || document.getElementById('gt_hop')) return 'WAITING';
             const bodyText = ((document.body && document.body.innerText) || '').toLowerCase();
-            if (bodyText.includes('slow down a little') ||
-                bodyText.includes('too many download links from your connection') ||
-                bodyText.includes('too many requests')) return 'RATE_LIMITED';
+            if (bodyText.includes('slow down a little') || bodyText.includes('too many download links from your connection')) return 'RATE_LIMITED';
             const hasTurnstileModal = bodyText.includes('protected by cloudflare turnstile') || !!document.querySelector('iframe[src*="challenges.cloudflare.com"]');
             if (hasTurnstileModal) {
                 if (bodyText.includes('verification failed') || bodyText.includes('verification error')) return 'TURNSTILE_ERR';
                 return 'TURNSTILE_OPEN';
             }
-            if (bodyText.includes('link unavailable') ||
-                bodyText.includes('share not found') ||
-                bodyText.includes('share expired') ||
-                bodyText.includes('this folder is empty')) return 'UNAVAILABLE';
+            if (bodyText.includes('link unavailable') || bodyText.includes('share not found') || bodyText.includes('this folder is empty')) return 'UNAVAILABLE';
             if (bodyText.includes('loading folder contents')) return 'LOADING';
             if (document.querySelectorAll('button[title="Download"]').length > 0) return 'READY';
             return document.querySelectorAll('button[type="button"]:not([title])').length > 0 ? 'NEED_EXPAND' : 'WAITING';
-        })();
-    """.trimIndent()
-
-    private val GET_MOCHA_TURNSTILE_TAP_COORDS_JS = """
-        (function() {
-            const dpr = window.devicePixelRatio || 1;
-            const iframe = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
-            if (!iframe) return '';
-            try { iframe.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-            const r = iframe.getBoundingClientRect();
-            if (r.width > 20 && r.height > 20) {
-                const x = Math.round((r.left + Math.min(34, r.width * 0.14)) * dpr);
-                const y = Math.round((r.top + r.height * 0.5) * dpr);
-                return x + ',' + y;
-            }
-            return '';
         })();
     """.trimIndent()
 
@@ -2151,41 +1812,31 @@ object OnDemandLinkRenewer {
             const bodyText = ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim();
             const lower = bodyText.toLowerCase();
             const titleLower = (document.title || '').toLowerCase();
-            if (lower.includes('slow down a little') ||
-                lower.includes('too many download links from your connection') ||
-                lower.includes('too many download links')) {
-                return 'RATE_LIMITED';
-            }
+            if (lower.includes('slow down a little') || lower.includes('too many download links from your connection')) return 'RATE_LIMITED';
             if (lower.includes('this file is unavailable') ||
                 lower.includes('file was removed') ||
                 lower.includes('has been deleted') ||
                 lower.includes('file not found') ||
-                lower.includes('file does not exist') ||
                 lower.includes('404 not found') ||
                 titleLower === 'not found' ||
                 titleLower.includes('404') ||
                 titleLower.includes('file not found') ||
-                titleLower.includes('page not found') ||
-                titleLower.includes('not found - akira') ||
-                titleLower.includes('not found | akira')) {
+                titleLower.includes('page not found')) {
                 return 'UNAVAILABLE';
             }
 
             const box = document.getElementById('download-button');
             const dl = document.getElementById('download') || document.querySelector('a.download-button');
-            if (box) {
-                try { box.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-            } else if (dl) {
-                try { dl.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-            }
+            if (box) try { box.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+            else if (dl) try { dl.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
 
             if (dl) {
                 const href = (dl.getAttribute('href') || '').trim();
                 const hrefLower = href.toLowerCase();
                 const ariaDisabled = (dl.getAttribute('aria-disabled') || '').toLowerCase();
-                const isReadyClass = dl.classList && dl.classList.contains('download-ready');
+                const isReadyClass = dl.classList.contains('download-ready');
                 if (hrefLower.startsWith('http') &&
-                    !hrefLower.includes('hyperdownloadmanager') &&
+                    !hrefLower.includes('hyperdownloadmanager.com') &&
                     (isReadyClass || ariaDisabled !== 'true')) {
                     return 'READY_URL|' + href;
                 }
@@ -2194,17 +1845,7 @@ object OnDemandLinkRenewer {
             const alertEl = document.getElementById('download-alert');
             if (alertEl) {
                 const alertTxt = (alertEl.innerText || alertEl.textContent || '').replace(/\s+/g, ' ').trim();
-                const alertLower = alertTxt.toLowerCase();
-                if (alertLower.includes('tick the box') || alertLower.includes('verify') || alertLower.includes('captcha')) {
-                    const hasWidget = !!document.querySelector('#download-button iframe[src*="challenges.cloudflare.com"], iframe[src*="challenges.cloudflare.com"]');
-                    return hasWidget ? 'NEED_VERIFY' : 'NEED_VERIFY_NO_WIDGET';
-                }
-                if (alertLower.includes('generating link') || alertLower.includes('preparing')) {
-                    return 'COUNTDOWN';
-                }
-                if (alertTxt.length > 0) {
-                    return 'ALERT|' + alertTxt.slice(0, 180);
-                }
+                if (alertTxt.length > 0) return 'ALERT|' + alertTxt.slice(0, 180);
             }
 
             const hasTurnstileIframe = !!document.querySelector('#download-button iframe[src*="challenges.cloudflare.com"], iframe[src*="challenges.cloudflare.com"]');
@@ -2226,22 +1867,23 @@ object OnDemandLinkRenewer {
 
     private val CLICK_AKIRA_DOWNLOAD_JS = """
         (function() {
-            const dl = document.getElementById('download') || document.querySelector('a.download-ready, a.download-button');
-            if (!dl) return 'NOT_FOUND';
-            const href = (dl.getAttribute('href') || '').trim();
-            if (href.toLowerCase().includes('hyperdownloadmanager')) return 'BLOCKED_BANNER';
-            try { dl.removeAttribute('target'); } catch (e) {}
-            try { dl.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-            try {
-                const r = dl.getBoundingClientRect();
-                const cx = r.left + r.width / 2;
-                const cy = r.top + r.height / 2;
-                ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach(evt => {
-                    dl.dispatchEvent(new MouseEvent(evt, { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-                });
-            } catch (e) {}
-            try { dl.click(); return 'CLICKED_AKIRA'; } catch (e) {}
-            return 'CLICK_ERR';
+            const list = [document.querySelector('a#download'), document.querySelector('#download-button')].filter(Boolean);
+            for (const el of list) {
+                const href = (el.getAttribute('href') || '').toLowerCase();
+                if (href.includes('hyperdownloadmanager')) continue;
+                try { el.removeAttribute('target'); } catch (e) {}
+                try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+                try {
+                    const r = el.getBoundingClientRect();
+                    const cx = r.left + r.width / 2;
+                    const cy = r.top + r.height / 2;
+                    ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach(evt => {
+                        el.dispatchEvent(new MouseEvent(evt, { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+                    });
+                } catch (e) {}
+                try { el.click(); return 'CLICKED_AKIRA'; } catch (e) {}
+            }
+            return 'NOT_FOUND';
         })();
     """.trimIndent()
 
