@@ -265,17 +265,34 @@ class StoreRepository(private val context: Context) {
                         return@withContext basePkg
                     }
                     val obj = JSONObject(body)
+                    val resolvedUrl = obj.optString("url")
+                        .ifBlank { obj.optString("directUrl") }
+                        .ifBlank { obj.optString("packageUrl") }
+                        .trim()
+                    val resolvedIcon = obj.optString("iconUrl")
+                        .ifBlank { obj.optString("icon") }
+                        .trim()
+
                     basePkg.copy(
-                        url = obj.optString("url").takeIf { it.isNotBlank() } ?: basePkg.url,
+                        title = obj.optString("title").trim().takeIf { it.isNotBlank() } ?: basePkg.title,
+                        url = resolvedUrl.takeIf { it.isNotBlank() } ?: basePkg.url,
                         size = obj.optLong("size", 0L).takeIf { it > 0L } ?: basePkg.size,
-                        digest = obj.optString("digest").takeIf { it.isNotBlank() } ?: basePkg.digest,
-                        contentId = obj.optString("contentId").takeIf { it.isNotBlank() } ?: basePkg.contentId,
-                        category = obj.optString("category").takeIf { it.isNotBlank() } ?: basePkg.category,
-                        sourceUrl = obj.optString("sourceUrl").takeIf { it.isNotBlank() } ?: basePkg.sourceUrl,
-                        cusa = obj.optString("cusa").takeIf { it.isNotBlank() } ?: basePkg.cusa,
-                        version = obj.optString("version").takeIf { it.isNotBlank() } ?: basePkg.version,
-                        fileName = obj.optString("fileName").takeIf { it.isNotBlank() } ?: basePkg.fileName,
-                        type = obj.optString("type").takeIf { it.isNotBlank() } ?: basePkg.type
+                        digest = obj.optString("digest").trim().takeIf { it.isNotBlank() } ?: basePkg.digest,
+                        contentId = obj.optString("contentId")
+                            .ifBlank { obj.optString("content_id") }
+                            .trim()
+                            .takeIf { it.isNotBlank() } ?: basePkg.contentId,
+                        category = obj.optString("category").trim().takeIf { it.isNotBlank() } ?: basePkg.category,
+                        sourceUrl = obj.optString("sourceUrl").trim().takeIf { it.isNotBlank() } ?: basePkg.sourceUrl,
+                        cusa = obj.optString("cusa").trim().takeIf { it.isNotBlank() } ?: basePkg.cusa,
+                        version = obj.optString("version").trim().takeIf { it.isNotBlank() } ?: basePkg.version,
+                        fileName = obj.optString("fileName").trim().takeIf { it.isNotBlank() } ?: basePkg.fileName,
+                        type = obj.optString("type").trim().takeIf { it.isNotBlank() } ?: basePkg.type,
+                        iconUrl = resolvedIcon.takeIf { it.isNotBlank() } ?: basePkg.iconUrl,
+                        iconFile = obj.optString("iconFile").trim().takeIf { it.isNotBlank() } ?: basePkg.iconFile,
+                        gameName = obj.optString("gameName").trim().takeIf { it.isNotBlank() } ?: basePkg.gameName,
+                        region = obj.optString("region").trim().takeIf { it.isNotBlank() } ?: basePkg.region,
+                        versionLabel = obj.optString("versionLabel").trim().takeIf { it.isNotBlank() } ?: basePkg.versionLabel
                     )
                 }
             } catch (err: UnauthorizedLicenseException) {
@@ -291,24 +308,39 @@ class StoreRepository(private val context: Context) {
         val result = ArrayList<StorePackage>()
         when {
             trimmed.startsWith("[") -> {
-                val arr = JSONArray(trimmed)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    result.add(parsePackageObject(obj, fallbackIndex = i))
-                }
+                parseJsonArray(JSONArray(trimmed), result)
             }
             trimmed.startsWith("{") -> {
                 val root = JSONObject(trimmed)
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    val obj = root.optJSONObject(key) ?: continue
-                    val numericKey = key.toIntOrNull()
-                    result.add(parsePackageObject(obj, fallbackIndex = numericKey))
+                val wrappedArray = root.optJSONArray("packages")
+                    ?: root.optJSONArray("items")
+                    ?: root.optJSONArray("data")
+                if (wrappedArray != null) {
+                    parseJsonArray(wrappedArray, result)
+                } else {
+                    val containerObj = root.optJSONObject("packages") ?: root
+                    parseJsonObjectMap(containerObj, result)
                 }
             }
         }
         return result
+    }
+
+    private fun parseJsonArray(arr: JSONArray, out: MutableList<StorePackage>) {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            out.add(parsePackageObject(obj, fallbackIndex = i))
+        }
+    }
+
+    private fun parseJsonObjectMap(root: JSONObject, out: MutableList<StorePackage>) {
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val obj = root.optJSONObject(key) ?: continue
+            val numericKey = key.toIntOrNull()
+            out.add(parsePackageObject(obj, fallbackIndex = numericKey))
+        }
     }
 
     private fun parsePackageObject(obj: JSONObject, fallbackIndex: Int?): StorePackage {
@@ -347,7 +379,10 @@ class StoreRepository(private val context: Context) {
             sizeFormatted = obj.optString("sizeFormatted").trim(),
             digest = obj.optString("digest").trim(),
             iconUrl = obj.optString("iconUrl").ifBlank { obj.optString("icon") }.trim(),
-            iconFile = obj.optString("iconFile").trim()
+            iconFile = obj.optString("iconFile").trim(),
+            gameName = obj.optString("gameName").trim(),
+            region = obj.optString("region").trim(),
+            versionLabel = obj.optString("versionLabel").trim()
         )
     }
 }
