@@ -1,35 +1,42 @@
 package com.gontijotech.gtstore.client.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +47,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gontijotech.gtstore.client.data.CatalogBuilder
 import com.gontijotech.gtstore.client.data.CatalogGame
+import com.gontijotech.gtstore.client.data.CatalogRegionGroup
 import com.gontijotech.gtstore.client.data.PackageKind
 import com.gontijotech.gtstore.client.data.StorePackage
 import com.gontijotech.gtstore.client.ui.PackageSendStatus
@@ -56,10 +65,9 @@ fun DownloadsScreen(
     packageStatuses: Map<Int, PackageSendStatus>,
     onBackToCatalog: () -> Unit,
     onSendPackage: (StorePackage) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    regionGroups: List<CatalogRegionGroup> = emptyList()
 ) {
-    BackHandler(onBack = onBackToCatalog)
-
     if (game == null) {
         Box(
             modifier = modifier.fillMaxSize(),
@@ -74,12 +82,28 @@ fun DownloadsScreen(
         return
     }
 
+    val effectiveRegionGroups = remember(game, groupedPackages, regionGroups) {
+        if (regionGroups.isNotEmpty()) {
+            regionGroups
+        } else {
+            val flatPackages = groupedPackages.values.flatten()
+            CatalogBuilder.buildRegionGroups(game, flatPackages)
+        }
+    }
+
+    var selectedRegionKey by remember(game.key) {
+        mutableStateOf(effectiveRegionGroups.firstOrNull()?.key.orEmpty())
+    }
+    val activeRegionGroup = effectiveRegionGroups.firstOrNull { it.key == selectedRegionKey }
+        ?: effectiveRegionGroups.firstOrNull()
+    val displayedGroupedPackages = activeRegionGroup?.groupedPackages ?: groupedPackages
+
     val sections = listOf(
         Triple(PackageKind.GAME, "1. Game Base", GTColors.Emerald),
         Triple(PackageKind.UPDATE, "2. Updates", GTColors.Amber),
         Triple(PackageKind.DLC, "3. DLCs / Extras", GTColors.CobaltSoft)
     )
-    val hasAnyPackage = sections.any { !groupedPackages[it.first].isNullOrEmpty() }
+    val hasAnyPackage = sections.any { !displayedGroupedPackages[it.first].isNullOrEmpty() }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -159,7 +183,10 @@ fun DownloadsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (game.associatedCusas.isNotEmpty()) {
+                                    text = if (effectiveRegionGroups.isNotEmpty()) {
+                                        val totalFiles = effectiveRegionGroups.sumOf { it.totalCount }
+                                        "${effectiveRegionGroups.size} versão(ões) CUSA • $totalFiles arquivo(s)"
+                                    } else if (game.associatedCusas.isNotEmpty()) {
                                         game.associatedCusas.joinToString(" • ")
                                     } else {
                                         game.cusa.ifBlank { "PlayStation 4" }
@@ -169,6 +196,84 @@ fun DownloadsScreen(
                                         fontSize = 11.sp
                                     ),
                                     color = GTColors.TextMuted
+                                )
+                            }
+                        }
+
+                        if (effectiveRegionGroups.isNotEmpty()) {
+                            HorizontalDivider(color = GTColors.BorderSubtle)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                effectiveRegionGroups.forEach { regGroup ->
+                                    val isSelected = regGroup.key == activeRegionGroup?.key
+                                    val regColor = regionAccentColor(regGroup.region)
+                                    OutlinedButton(
+                                        onClick = { selectedRegionKey = regGroup.key },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) regColor else GTColors.BorderSubtle
+                                        ),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (isSelected) {
+                                                regColor.copy(alpha = 0.16f)
+                                            } else {
+                                                GTColors.SurfaceInner
+                                            }
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 44.dp)
+                                            .testTag("region_tab_${regGroup.key}")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FolderOpen,
+                                                contentDescription = null,
+                                                tint = if (isSelected) regColor else GTColors.TextMuted,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "${regGroup.label} (${regGroup.totalCount})",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp
+                                                ),
+                                                color = if (isSelected) Color.White else GTColors.TextMuted,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (activeRegionGroup != null) {
+                                val gCount = activeRegionGroup.groupedPackages[PackageKind.GAME].orEmpty().size
+                                val uCount = activeRegionGroup.groupedPackages[PackageKind.UPDATE].orEmpty().size
+                                val dCount = activeRegionGroup.groupedPackages[PackageKind.DLC].orEmpty().size
+                                val parts = buildList {
+                                    if (gCount > 0) add("$gCount Game")
+                                    if (uCount > 0) add("$uCount Update")
+                                    if (dCount > 0) add("$dCount DLC")
+                                }.joinToString(" • ")
+
+                                Text(
+                                    text = if (parts.isNotBlank()) "${activeRegionGroup.label} — $parts" else activeRegionGroup.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = regionAccentColor(activeRegionGroup.region)
                                 )
                             }
                         }
@@ -198,12 +303,12 @@ fun DownloadsScreen(
             } else {
                 var runningStep = 1
                 sections.forEach { (kind, sectionTitle, accentColor) ->
-                    val items = groupedPackages[kind].orEmpty()
+                    val items = displayedGroupedPackages[kind].orEmpty()
                     if (items.isNotEmpty()) {
                         val startStep = runningStep
                         runningStep += items.size
 
-                        item(key = "header_${kind.name}") {
+                        item(key = "header_${activeRegionGroup?.key.orEmpty()}_${kind.name}") {
                             KindSectionHeader(
                                 title = sectionTitle,
                                 count = items.size,
@@ -213,7 +318,7 @@ fun DownloadsScreen(
 
                         itemsIndexed(
                             items = items,
-                            key = { idx, pkg -> "${kind.name}_${pkg.resolveIndex()}_$idx" }
+                            key = { idx, pkg -> "${activeRegionGroup?.key.orEmpty()}_${kind.name}_${pkg.resolveIndex()}_$idx" }
                         ) { offset, pkg ->
                             val stepNumber = startStep + offset
                             val pkgIdx = pkg.resolveIndex()
@@ -231,6 +336,17 @@ fun DownloadsScreen(
                 }
             }
         }
+    }
+}
+
+private fun regionAccentColor(region: String): Color {
+    return when (region.uppercase()) {
+        "PT-BR" -> GTColors.Emerald
+        "USA" -> GTColors.CobaltBright
+        "EUR" -> Color(0xFFA78BFA)
+        "ASIA" -> GTColors.Amber
+        "JPN" -> Color(0xFFF472B6)
+        else -> GTColors.CobaltSoft
     }
 }
 
@@ -347,6 +463,8 @@ private fun DownloadTimelineCard(
                         if (ver.isNotBlank()) add(ver)
                         val sizeStr = pkg.formattedSize()
                         if (sizeStr.isNotBlank()) add(sizeStr)
+                        val regStr = pkg.resolveRegion()
+                        if (regStr.isNotBlank() && regStr != "OUTRO") add(regStr)
                         val cusaStr = pkg.extractCusa()
                         if (cusaStr.isNotBlank()) add(cusaStr)
                     }.joinToString(" • ")
