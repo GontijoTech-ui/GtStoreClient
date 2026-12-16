@@ -11,12 +11,13 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# Mantém Entry Points Android e FileProvider / Service / Activity
+# Mantém Entry Points Android e FileProvider / Service / Activity / ViewModel
 -keep public class * extends android.app.Activity
 -keep public class * extends android.app.Service
 -keep public class * extends androidx.core.content.FileProvider
 -keep class com.gontijotech.gtstore.client.ui.MainActivity { *; }
 -keep class com.gontijotech.gtstore.client.service.LocalBridgeService { *; }
+-keep class com.gontijotech.gtstore.client.ui.StoreViewModel { <init>(...); }
 
 # Remove logs de debug do Android em builds Release
 -assumenosideeffects class android.util.Log {
@@ -33,5 +34,6 @@
 -keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
 
 # OkHttp / Jsoup / NanoHTTPD
--keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 -keep class fi.iki.elonen.** { *; }
+-keep class org.jsoup.** { *; }
