@@ -103,14 +103,16 @@ object VikingFileResolver {
         val segments = runCatching { Uri.parse(url.trim()).pathSegments.filter { it.isNotBlank() } }
             .getOrDefault(emptyList())
         if (segments.isEmpty()) return null
-        val fIdx = segments.indexOfFirst { it.equals("f", ignoreCase = true) }
-        if (fIdx >= 0 && fIdx + 1 < segments.size) {
-            return segments[fIdx + 1].trim().takeIf { it.isNotBlank() }
+        val routePrefixes = setOf("f", "d", "download", "embed")
+        val prefixIdx = segments.indexOfFirst { it.lowercase() in routePrefixes }
+        if (prefixIdx >= 0 && prefixIdx + 1 < segments.size) {
+            return segments[prefixIdx + 1].trim().takeIf { it.isNotBlank() }
         }
         return segments.firstOrNull {
-            !it.equals("f", ignoreCase = true) &&
-                !it.equals("api", ignoreCase = true) &&
-                !it.equals("fast-download", ignoreCase = true)
+            val lower = it.lowercase()
+            lower !in routePrefixes &&
+                lower != "api" &&
+                lower != "fast-download"
         }?.trim()?.takeIf { it.isNotBlank() }
     }
 
@@ -156,7 +158,7 @@ object VikingFileResolver {
                         val obj = arr.getJSONObject(0)
                         val exists = obj.optBoolean("exist", false)
                         if (!exists) {
-                            return@runCatching PrecheckResult.Unavailable("arquivo não encontrado (exist=false)")
+                            return@runCatching PrecheckResult.Unavailable("arquivo removido/inexistente na origem (id=$id, exist=false)")
                         }
                         val name = obj.optString("name", "").trim()
                         val size = obj.optLong("size", 0L)
@@ -191,7 +193,7 @@ object VikingFileResolver {
             try {
                 val code = conn.responseCode
                 if (code == 404 || code == 410) {
-                    return@runCatching PrecheckResult.Unavailable("HTTP $code")
+                    return@runCatching PrecheckResult.Unavailable("arquivo não encontrado (id=$id, HTTP $code)")
                 }
                 if (code !in 200..299) return@runCatching null
                 val html = conn.inputStream.bufferedReader().use { it.readText() }
@@ -199,8 +201,11 @@ object VikingFileResolver {
                 val fileName = doc.selectFirst("#filename")?.text()?.trim().orEmpty()
                     .ifBlank { doc.title().trim() }
                 val lowerTitle = fileName.lowercase()
-                if (lowerTitle.contains("404") || html.lowercase().contains("file not found")) {
-                    return@runCatching PrecheckResult.Unavailable("arquivo não encontrado")
+                if (lowerTitle.contains("404") ||
+                    lowerTitle.contains("file not found") ||
+                    html.lowercase().contains("file not found")
+                ) {
+                    return@runCatching PrecheckResult.Unavailable("arquivo não encontrado (id=$id, File not found)")
                 }
                 val isPkg = fileName.isBlank() || !hasNonPkgExtension(fileName)
                 PrecheckResult.SingleFile(
