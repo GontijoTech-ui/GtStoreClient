@@ -6,7 +6,6 @@ import com.gontijotech.gtstore.client.GTStoreFileLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -265,8 +264,9 @@ class Ps4Payloader(
     private fun normalizeBgftType(category: String): String {
         val clean = category.trim().removePrefix("PS4").removePrefix("ps4").uppercase()
         return when (clean) {
-            "GP", "PATCH", "UPDATE" -> "PS4GP" // Patches e Atualizações
-            "AC", "DLC", "APP", "GAME" -> "PS4AC" // Jogos base e DLCs padrão no BGFT
+            "GP", "PATCH", "UPDATE" -> "PS4GP"
+            "GD", "GDA", "GAME" -> "PS4GD"
+            "AC", "DLC", "ADDCONT", "APP" -> "PS4AC"
             else -> "PS4GD"
         }
     }
