@@ -1,9 +1,11 @@
 package com.gontijotech.gtstore.client.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +16,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -40,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -68,6 +72,9 @@ class MainActivity : ComponentActivity() {
 
     private var hosterContainer: FrameLayout? = null
 
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* opcional para FGS */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -76,6 +83,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
+        requestPostNotificationsIfNeeded()
         startLocalBridgeService()
 
         val hiddenHosterFrame = FrameLayout(this).apply {
@@ -93,6 +101,27 @@ class MainActivity : ComponentActivity() {
                     onCopyPix = ::copyPixKey,
                     onOpenWhatsApp = ::openWhatsApp
                 )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!LocalBridgeService.isRunning) {
+            startLocalBridgeService()
+        }
+    }
+
+    private fun requestPostNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
     }
@@ -190,7 +219,15 @@ private fun GTStoreAppRoot(
         }
     }
 
-    BackHandler(enabled = currentScreen == StoreScreen.CATALOG) {
+    BackHandler(enabled = modalState !is InjectionModalState.Hidden) {
+        viewModel.dismissModal()
+    }
+
+    BackHandler(
+        enabled = modalState is InjectionModalState.Hidden &&
+            licenseGateState is LicenseGateState.Authorized &&
+            currentScreen != StoreScreen.HOME
+    ) {
         viewModel.navigateBack()
     }
 
