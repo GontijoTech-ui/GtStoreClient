@@ -28,7 +28,10 @@ data class StorePackage(
     val sizeFormatted: String = "",
     val digest: String = "",
     val iconUrl: String = "",
-    val iconFile: String = ""
+    val iconFile: String = "",
+    val gameName: String = "",
+    val region: String = "",
+    val versionLabel: String = ""
 ) {
     fun resolveIndex(): Int = when {
         catalogIndex > 0 -> catalogIndex
@@ -77,12 +80,27 @@ data class StorePackage(
     }
 
     fun extractCusa(): String {
-        if (cusa.isNotBlank()) return cusa.trim().uppercase()
         val cusaRegex = Regex("""CUSA\d{5}""", RegexOption.IGNORE_CASE)
+        if (cusa.isNotBlank()) {
+            cusaRegex.find(cusa)?.let { return it.value.uppercase() }
+            return cusa.trim().uppercase()
+        }
         cusaRegex.find(contentId)?.let { return it.value.uppercase() }
         cusaRegex.find(fileName)?.let { return it.value.uppercase() }
+        cusaRegex.find(versionLabel)?.let { return it.value.uppercase() }
+        cusaRegex.find(title)?.let { return it.value.uppercase() }
         return ""
     }
+
+    fun resolveGameName(): String = CatalogBuilder.resolveGameName(gameName, title)
+
+    fun resolveRegion(): String = CatalogBuilder.resolveRegion(
+        explicitRegion = region,
+        versionLabel = versionLabel,
+        fileName = fileName,
+        contentId = contentId,
+        title = title
+    )
 
     fun normalizedContentId(): String {
         val clean = contentId.trim().uppercase()
@@ -104,6 +122,15 @@ data class StorePackage(
         return if (clean.isNotBlank()) "v${clean.removePrefix("v").removePrefix("V")}" else ""
     }
 }
+
+data class CatalogRegionGroup(
+    val key: String,
+    val region: String,
+    val cusa: String,
+    val label: String,
+    val groupedPackages: Map<PackageKind, List<StorePackage>>,
+    val totalCount: Int
+)
 
 data class CatalogGame(
     val id: Int,
@@ -132,13 +159,14 @@ object CatalogBuilder {
     private val DIACRITICS_REGEX = Regex("""\p{Mn}+""")
     private val NON_ALNUM_REGEX = Regex("""[^a-z0-9]+""")
     private val BRACKETS_REGEX = Regex("""\[.*?]|\(.*?\)|「.*?」""")
-    private val SPECIAL_GLYPHS_REGEX = Regex("""[\uF8B6\uF8B8]""")
+    private val SPECIAL_GLYPHS_REGEX = Regex("""[\uF000-\uF8FF™®©]""")
     private val EDITION_SUFFIX_REGEX = Regex(
         """\b(UPDATE|PATCH|DLC|DELUXE|GOLD|EDITION|SEASON PASS|ADD-?ON|REMAKE|THE DEFINITIVE EDITION)\b.*""",
         RegexOption.IGNORE_CASE
     )
     private val SEPARATORS_REGEX = Regex("""[-_:"]""")
     private val NUMERAL_TOKEN_REGEX = Regex("""^(?:\d+|i{1,3}|iv|v|vi{0,3}|ix|x)$""")
+    private val MULTI_SPACE_REGEX = Regex("""\s{2,}""")
 
     private val STOP_WORDS = setOf("of", "the", "and", "for", "in", "on", "at", "to", "a", "de", "do", "da", "e")
 
@@ -178,6 +206,84 @@ object CatalogBuilder {
         "shadow of the colossus" to "sotc"
     )
 
+    fun cleanGameTitle(raw: String): String {
+        val cleaned = raw
+            .replace(BRACKETS_REGEX, " ")
+            .replace(SPECIAL_GLYPHS_REGEX, " ")
+            .replace(Regex("""\s+(?:PS4|PKG)\s*$""", RegexOption.IGNORE_CASE), " ")
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+        return cleaned
+    }
+
+    fun resolveGameName(explicitGameName: String, title: String): String {
+        val cleanExplicit = cleanGameTitle(explicitGameName)
+        if (cleanExplicit.isNotBlank()) return cleanExplicit
+        val fromTitle = cleanGameTitle(title)
+        return fromTitle.ifBlank { title.trim().ifBlank { "Jogo PS4" } }
+    }
+
+    fun detectRegionInText(raw: String): String {
+        val up = raw.uppercase()
+        if (up.isBlank()) return ""
+        return when {
+            Regex("""\b(PT[-_]?BR|BRAZIL|BRAZILIAN|BRASIL|PORTUGUESE|PORTUGUES)\b""").containsMatchIn(up) -> "PT-BR"
+            Regex("""\b(USA|US|NTSC[-_]?U)\b""").containsMatchIn(up) -> "USA"
+            Regex("""\b(EUR|EU|PAL)\b""").containsMatchIn(up) -> "EUR"
+            Regex("""\b(JPN|JP|JAPAN|NTSC[-_]?J)\b""").containsMatchIn(up) -> "JPN"
+            Regex("""\b(ASIA|ASI|HK|CHN|CHT|KOR|CN)\b""").containsMatchIn(up) -> "ASIA"
+            else -> ""
+        }
+    }
+
+    fun normalizeRegionTag(raw: String): String {
+        val up = raw.trim().uppercase()
+        return when {
+            up.isBlank() -> ""
+            up == "PT-BR" || up == "PT_BR" || up == "PTBR" || up == "BRAZIL" || up == "BRASIL" -> "PT-BR"
+            up == "USA" || up == "US" || up == "NTSC-U" -> "USA"
+            up == "EUR" || up == "EU" || up == "PAL" -> "EUR"
+            up == "JPN" || up == "JP" || up == "JAPAN" || up == "NTSC-J" -> "JPN"
+            up == "ASIA" || up == "AS" || up == "HK" || up == "CN" || up == "KOR" || up == "CH" -> "ASIA"
+            up == "OUTRO" || up == "OTHER" -> "OUTRO"
+            else -> detectRegionInText(up).ifBlank { up }
+        }
+    }
+
+    fun resolveRegion(
+        explicitRegion: String = "",
+        versionLabel: String = "",
+        fileName: String = "",
+        contentId: String = "",
+        title: String = ""
+    ): String {
+        val normExplicit = normalizeRegionTag(explicitRegion)
+        if (normExplicit.isNotBlank()) return normExplicit
+
+        val fromMeta = detectRegionInText("$versionLabel $fileName $title")
+        if (fromMeta.isNotBlank()) return fromMeta
+
+        val cidUpper = contentId.trim().uppercase()
+        return when {
+            cidUpper.startsWith("UP") -> "USA"
+            cidUpper.startsWith("EP") -> "EUR"
+            cidUpper.startsWith("JP") -> "JPN"
+            cidUpper.startsWith("HP") || cidUpper.startsWith("KP") -> "ASIA"
+            else -> "OUTRO"
+        }
+    }
+
+    fun regionSortWeight(region: String): Int {
+        return when (normalizeRegionTag(region)) {
+            "PT-BR" -> 0
+            "USA" -> 1
+            "EUR" -> 2
+            "ASIA" -> 3
+            "JPN" -> 4
+            else -> 5
+        }
+    }
+
     fun computeCounters(packages: List<StorePackage>): CatalogCounters {
         var gameCount = 0
         var updateCount = 0
@@ -198,11 +304,13 @@ object CatalogBuilder {
     }
 
     fun getGameFamilyKey(pkg: StorePackage): String {
-        val clean = pkg.title.uppercase()
-            .replace(BRACKETS_REGEX, "")
-            .replace(SPECIAL_GLYPHS_REGEX, "")
+        val preferredRaw = pkg.gameName.ifBlank { pkg.title }
+        val clean = preferredRaw.uppercase()
+            .replace(BRACKETS_REGEX, " ")
+            .replace(SPECIAL_GLYPHS_REGEX, " ")
             .replace(EDITION_SUFFIX_REGEX, "")
             .replace(SEPARATORS_REGEX, " ")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
 
         return when {
@@ -289,7 +397,7 @@ object CatalogBuilder {
         val title: String,
         var cover: String,
         val associatedIds: LinkedHashSet<Int>,
-        val associatedCusas: LinkedHashSet<String>,
+        val cusaBestRegionWeight: MutableMap<String, Int>,
         val associatedContentIds: LinkedHashSet<String>,
         val searchParts: MutableList<String>,
         var gameCount: Int,
@@ -306,41 +414,49 @@ object CatalogBuilder {
             val cusa = item.extractCusa()
             val idx = item.resolveIndex()
             val rawTitle = item.title
-            val cleanTitle = rawTitle
-                .replace(BRACKETS_REGEX, "")
-                .replace(SPECIAL_GLYPHS_REGEX, "")
-                .trim()
+            val cleanTitle = item.resolveGameName()
+            val reg = item.resolveRegion()
+            val regWeight = regionSortWeight(reg)
             val cid = item.contentId.uppercase().trim()
 
             val existing = catalogMap[famKey]
             if (existing == null) {
-                val ids = linkedSetOf(idx)
-                val cusas = linkedSetOf<String>().apply { if (cusa.isNotBlank()) add(cusa) }
+                val ids = linkedSetOf<Int>().apply { if (idx > 0) add(idx) }
+                val cusaWeights = LinkedHashMap<String, Int>().apply {
+                    if (cusa.isNotBlank()) put(cusa, regWeight)
+                }
                 val cids = linkedSetOf<String>().apply { if (cid.isNotBlank()) add(cid) }
                 catalogMap[famKey] = MutableCatalogEntry(
                     id = idx,
                     key = famKey,
                     cusa = cusa,
                     contentId = item.contentId,
-                    title = cleanTitle.ifBlank { rawTitle.ifBlank { "Jogo PS4" } },
+                    title = cleanTitle,
                     cover = item.resolveCoverUrl(),
                     associatedIds = ids,
-                    associatedCusas = cusas,
+                    cusaBestRegionWeight = cusaWeights,
                     associatedContentIds = cids,
                     searchParts = mutableListOf(
-                        buildSearchTokensForTitle(cleanTitle.ifBlank { rawTitle }),
+                        buildSearchTokensForTitle(cleanTitle),
                         normalizeSearchText(rawTitle),
                         normalizeSearchText(item.fileName),
                         normalizeSearchText(item.contentId),
-                        normalizeSearchText(cusa)
+                        normalizeSearchText(cusa),
+                        normalizeSearchText(reg),
+                        normalizeSearchText(item.versionLabel)
                     ),
                     gameCount = 1,
                     updateCount = 0,
                     dlcCount = 0
                 )
             } else {
-                existing.associatedIds.add(idx)
-                if (cusa.isNotBlank()) existing.associatedCusas.add(cusa)
+                if (idx > 0) existing.associatedIds.add(idx)
+                if (cusa.isNotBlank()) {
+                    val prev = existing.cusaBestRegionWeight[cusa]
+                    if (prev == null || regWeight < prev) {
+                        existing.cusaBestRegionWeight[cusa] = regWeight
+                    }
+                }
                 if (cid.isNotBlank()) existing.associatedContentIds.add(cid)
                 if (existing.cover.isBlank()) existing.cover = item.resolveCoverUrl()
                 existing.searchParts.addAll(
@@ -348,7 +464,9 @@ object CatalogBuilder {
                         normalizeSearchText(rawTitle),
                         normalizeSearchText(item.fileName),
                         normalizeSearchText(cid),
-                        normalizeSearchText(cusa)
+                        normalizeSearchText(cusa),
+                        normalizeSearchText(reg),
+                        normalizeSearchText(item.versionLabel)
                     )
                 )
                 existing.gameCount += 1
@@ -362,11 +480,13 @@ object CatalogBuilder {
             val extraCusa = extra.extractCusa()
             val extraContentId = extra.contentId.uppercase().trim()
             val extraIdx = extra.resolveIndex()
+            val extraReg = extra.resolveRegion()
+            val extraRegWeight = regionSortWeight(extraReg)
 
             var parent = catalogMap[extraFam]
             if (parent == null) {
                 for (candidate in catalogMap.values) {
-                    if (extraCusa.isNotBlank() && extraCusa in candidate.associatedCusas) {
+                    if (extraCusa.isNotBlank() && extraCusa in candidate.cusaBestRegionWeight) {
                         parent = candidate
                         break
                     }
@@ -374,7 +494,7 @@ object CatalogBuilder {
                         parent = candidate
                         break
                     }
-                    if (extraContentId.isNotBlank() && candidate.associatedCusas.any {
+                    if (extraContentId.isNotBlank() && candidate.cusaBestRegionWeight.keys.any {
                             it.isNotBlank() && extraContentId.contains(it)
                         }
                     ) {
@@ -385,14 +505,21 @@ object CatalogBuilder {
             }
 
             if (parent != null) {
-                parent.associatedIds.add(extraIdx)
-                if (extraCusa.isNotBlank()) parent.associatedCusas.add(extraCusa)
+                if (extraIdx > 0) parent.associatedIds.add(extraIdx)
+                if (extraCusa.isNotBlank()) {
+                    val prev = parent.cusaBestRegionWeight[extraCusa]
+                    if (prev == null || extraRegWeight < prev) {
+                        parent.cusaBestRegionWeight[extraCusa] = extraRegWeight
+                    }
+                }
                 if (extraContentId.isNotBlank()) parent.associatedContentIds.add(extraContentId)
                 parent.searchParts.addAll(
                     listOf(
                         normalizeSearchText(extra.title),
                         normalizeSearchText(extra.fileName),
-                        normalizeSearchText(extraCusa)
+                        normalizeSearchText(extraCusa),
+                        normalizeSearchText(extraReg),
+                        normalizeSearchText(extra.versionLabel)
                     )
                 )
                 if (kind == PackageKind.UPDATE) parent.updateCount += 1
@@ -405,15 +532,18 @@ object CatalogBuilder {
         }
 
         return catalogMap.values.map { entry ->
+            val sortedCusas = entry.cusaBestRegionWeight.entries
+                .sortedWith(compareBy<Map.Entry<String, Int>>({ it.value }, { it.key }))
+                .map { it.key }
             CatalogGame(
                 id = entry.id,
                 key = entry.key,
-                cusa = entry.cusa,
+                cusa = sortedCusas.firstOrNull() ?: entry.cusa,
                 contentId = entry.contentId,
                 title = entry.title,
                 cover = entry.cover,
                 associatedIds = entry.associatedIds.toList(),
-                associatedCusas = entry.associatedCusas.toList(),
+                associatedCusas = sortedCusas,
                 associatedContentIds = entry.associatedContentIds.toList(),
                 gameCount = entry.gameCount,
                 updateCount = entry.updateCount,
@@ -423,10 +553,10 @@ object CatalogBuilder {
         }.sortedWith { a, b -> collator.compare(a.title, b.title) }
     }
 
-    fun getRelatedPackages(game: CatalogGame, allPackages: List<StorePackage>): Map<PackageKind, List<StorePackage>> {
-        val related = allPackages.filter { pkg ->
+    private fun getRelatedPackagesList(game: CatalogGame, allPackages: List<StorePackage>): List<StorePackage> {
+        return allPackages.filter { pkg ->
             val idx = pkg.resolveIndex()
-            if (idx in game.associatedIds) return@filter true
+            if (idx > 0 && idx in game.associatedIds) return@filter true
             if (getGameFamilyKey(pkg) == game.key) return@filter true
             val cusa = pkg.extractCusa()
             if (cusa.isNotBlank() && cusa in game.associatedCusas) return@filter true
@@ -439,11 +569,62 @@ object CatalogBuilder {
             }
             false
         }
+    }
 
+    private fun sortPackagesWithinKind(items: List<StorePackage>): List<StorePackage> {
+        return items.sortedWith(
+            compareBy<StorePackage>(
+                { regionSortWeight(it.resolveRegion()) },
+                { it.extractCusa() },
+                { it.version },
+                { it.title.lowercase() },
+                { it.resolveIndex() }
+            )
+        )
+    }
+
+    fun getRelatedPackages(game: CatalogGame, allPackages: List<StorePackage>): Map<PackageKind, List<StorePackage>> {
+        val related = getRelatedPackagesList(game, allPackages)
         return mapOf(
-            PackageKind.GAME to related.filter { it.resolvePackageKind() == PackageKind.GAME }.sortedBy { it.resolveIndex() },
-            PackageKind.UPDATE to related.filter { it.resolvePackageKind() == PackageKind.UPDATE }.sortedBy { it.resolveIndex() },
-            PackageKind.DLC to related.filter { it.resolvePackageKind() == PackageKind.DLC }.sortedBy { it.resolveIndex() }
+            PackageKind.GAME to sortPackagesWithinKind(related.filter { it.resolvePackageKind() == PackageKind.GAME }),
+            PackageKind.UPDATE to sortPackagesWithinKind(related.filter { it.resolvePackageKind() == PackageKind.UPDATE }),
+            PackageKind.DLC to sortPackagesWithinKind(related.filter { it.resolvePackageKind() == PackageKind.DLC })
+        )
+    }
+
+    fun buildRegionGroups(game: CatalogGame, allPackages: List<StorePackage>): List<CatalogRegionGroup> {
+        val related = getRelatedPackagesList(game, allPackages)
+        if (related.isEmpty()) return emptyList()
+
+        val byRegionCusa = related.groupBy { pkg ->
+            val reg = pkg.resolveRegion()
+            val cusa = pkg.extractCusa()
+            if (cusa.isNotBlank()) "$reg|$cusa" else "$reg|NO_CUSA"
+        }
+
+        return byRegionCusa.map { (regKey, regItems) ->
+            val first = regItems.first()
+            val reg = first.resolveRegion()
+            val cusa = first.extractCusa()
+            val label = if (cusa.isNotBlank()) "$reg • $cusa" else reg
+            val grouped = mapOf(
+                PackageKind.GAME to sortPackagesWithinKind(regItems.filter { it.resolvePackageKind() == PackageKind.GAME }),
+                PackageKind.UPDATE to sortPackagesWithinKind(regItems.filter { it.resolvePackageKind() == PackageKind.UPDATE }),
+                PackageKind.DLC to sortPackagesWithinKind(regItems.filter { it.resolvePackageKind() == PackageKind.DLC })
+            )
+            CatalogRegionGroup(
+                key = regKey,
+                region = reg,
+                cusa = cusa,
+                label = label,
+                groupedPackages = grouped,
+                totalCount = regItems.size
+            )
+        }.sortedWith(
+            compareBy<CatalogRegionGroup>(
+                { regionSortWeight(it.region) },
+                { it.cusa }
+            )
         )
     }
 }
