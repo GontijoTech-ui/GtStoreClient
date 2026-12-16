@@ -8,7 +8,7 @@ import com.gontijotech.gtstore.client.resolver.OnDemandLinkRenewer
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.runBlocking
 import okhttp3.ConnectionSpec
-import okhttp3.Cookie
+import okhttp3.Cookie as OkHttpCookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -38,31 +38,32 @@ class LocalBridgeServer(
     }
 
     private val webViewCookieJar = object : CookieJar {
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<OkHttpCookie>) {
             val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
             val urlStr = url.toString()
-            for (cookie in cookies) {
+            cookies.forEach { cookie ->
                 runCatching { cm.setCookie(urlStr, cookie.toString()) }
             }
         }
 
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        override fun loadForRequest(url: HttpUrl): List<OkHttpCookie> {
             val raw = runCatching { CookieManager.getInstance().getCookie(url.toString()) }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return emptyList()
-
             return raw.split(";").mapNotNull { part ->
-                val idx = part.indexOf('=')
-                if (idx <= 0) return@mapNotNull null
-                val name = part.substring(0, idx).trim()
-                val value = part.substring(idx + 1).trim()
-                if (name.isBlank()) return@mapNotNull null
+                val trimmed = part.trim()
+                val eqIdx = trimmed.indexOf('=')
+                if (eqIdx <= 0) return@mapNotNull null
+                val name = trimmed.substring(0, eqIdx).trim()
+                val value = trimmed.substring(eqIdx + 1).trim()
+                if (name.isEmpty()) return@mapNotNull null
                 runCatching {
-                    Cookie.Builder()
+                    OkHttpCookie.Builder()
+                        .domain(url.host)
+                        .path("/")
                         .name(name)
                         .value(value)
-                        .domain(url.host)
                         .build()
                 }.getOrNull()
             }
@@ -71,13 +72,13 @@ class LocalBridgeServer(
 
     private class ClosingStream(
         delegate: InputStream,
-        private val response: OkHttpResponse
+        private val responseToClose: OkHttpResponse
     ) : FilterInputStream(delegate) {
         override fun close() {
             try {
                 super.close()
             } finally {
-                runCatching { response.close() }
+                runCatching { responseToClose.close() }
             }
         }
     }
@@ -258,7 +259,8 @@ class LocalBridgeServer(
         method: Method,
         userAgent: String,
         rangeHeader: String?,
-        refererUrl: String
+        refererUrl: String,
+        originUrlForCookies: String
     ): OkHttpResponse {
         val reqBuilder = Request.Builder()
             .url(url)
@@ -267,6 +269,17 @@ class LocalBridgeServer(
             .addHeader("Accept-Encoding", "identity")
         if (refererUrl.isNotBlank()) {
             reqBuilder.addHeader("Referer", refererUrl)
+        }
+        val cookieParts = buildList {
+            runCatching { CookieManager.getInstance().getCookie(url) }
+                .getOrNull()?.takeIf { it.isNotBlank() }?.let { add(it.trim().trimEnd(';')) }
+            if (originUrlForCookies.isNotBlank() && originUrlForCookies != url) {
+                runCatching { CookieManager.getInstance().getCookie(originUrlForCookies) }
+                    .getOrNull()?.takeIf { it.isNotBlank() }?.let { add(it.trim().trimEnd(';')) }
+            }
+        }.distinct()
+        if (cookieParts.isNotEmpty()) {
+            reqBuilder.addHeader("Cookie", cookieParts.joinToString("; "))
         }
 
         if (method == Method.HEAD) {
@@ -280,15 +293,6 @@ class LocalBridgeServer(
         }
 
         return client.newCall(reqBuilder.build()).execute()
-    }
-
-    private fun isHtmlResponse(response: OkHttpResponse): Boolean {
-        val ct = response.header("Content-Type")?.lowercase().orEmpty()
-        return ct.contains("text/html") || ct.contains("application/xhtml")
-    }
-
-    private fun isAcceptablePkgResponse(response: OkHttpResponse): Boolean {
-        return response.isSuccessful && !isHtmlResponse(response)
     }
 
     private fun handleStreamProxy(session: IHTTPSession): Response {
@@ -315,16 +319,14 @@ class LocalBridgeServer(
             method = session.method,
             userAgent = webViewUa,
             rangeHeader = rangeHeader,
-            refererUrl = refererUrl
+            refererUrl = refererUrl,
+            originUrlForCookies = originPkgUrl
         )
 
-        if (!isAcceptablePkgResponse(remoteResponse) &&
-            (remoteResponse.code in listOf(401, 403, 503) || isHtmlResponse(remoteResponse))
-        ) {
+        if (remoteResponse.code in listOf(401, 403, 503)) {
             val serverHdr = remoteResponse.header("Server").orEmpty()
             val cfRay = remoteResponse.header("CF-Ray").orEmpty()
-            val ct = remoteResponse.header("Content-Type").orEmpty()
-            fileWarn("Stream [$catalogIndex] tentativa 1 falhou (HTTP ${remoteResponse.code}, ct=$ct, server=$serverHdr, cf=$cfRay). Tentando HTTP/1.1 TLS1.2...")
+            fileWarn("Stream [$catalogIndex] tentativa 1 retornou HTTP ${remoteResponse.code} (server=$serverHdr cf=$cfRay). Tentando fallback HTTP/1.1 TLS1.2...")
             remoteResponse.close()
 
             remoteResponse = executeUpstreamStream(
@@ -333,16 +335,13 @@ class LocalBridgeServer(
                 method = session.method,
                 userAgent = PackageInjectionEngine.PS4_USER_AGENT,
                 rangeHeader = rangeHeader,
-                refererUrl = refererUrl
+                refererUrl = refererUrl,
+                originUrlForCookies = originPkgUrl
             )
         }
 
-        if (!isAcceptablePkgResponse(remoteResponse) &&
-            (remoteResponse.code in listOf(401, 403, 503) || isHtmlResponse(remoteResponse)) &&
-            rangeHeader.isNullOrBlank() &&
-            session.method == Method.GET
-        ) {
-            fileWarn("Stream [$catalogIndex] tentativa 2 falhou (HTTP ${remoteResponse.code}). Tentando fallback com Range: bytes=0-...")
+        if (remoteResponse.code in listOf(401, 403, 503) && rangeHeader.isNullOrBlank() && session.method == Method.GET) {
+            fileWarn("Stream [$catalogIndex] tentativa 2 retornou HTTP ${remoteResponse.code}. Tentando fallback com Range: bytes=0-...")
             remoteResponse.close()
             forcedRangeZero = true
             remoteResponse = executeUpstreamStream(
@@ -351,16 +350,13 @@ class LocalBridgeServer(
                 method = session.method,
                 userAgent = PackageInjectionEngine.PS4_USER_AGENT,
                 rangeHeader = "bytes=0-",
-                refererUrl = refererUrl
+                refererUrl = refererUrl,
+                originUrlForCookies = originPkgUrl
             )
         }
 
-        if (!isAcceptablePkgResponse(remoteResponse) &&
-            (remoteResponse.code in listOf(401, 403, 503) || isHtmlResponse(remoteResponse)) &&
-            originPkgUrl.isNotBlank() &&
-            originPkgUrl != targetUrl
-        ) {
-            fileWarn("Stream [$catalogIndex] tentativa 3 falhou (HTTP ${remoteResponse.code}). Tentando fallback via URL de origem...")
+        if (remoteResponse.code in listOf(401, 403, 503) && originPkgUrl.isNotBlank() && originPkgUrl != targetUrl) {
+            fileWarn("Stream [$catalogIndex] tentativa 3 retornou HTTP ${remoteResponse.code}. Tentando fallback via URL de origem...")
             remoteResponse.close()
             forcedRangeZero = rangeHeader.isNullOrBlank() && session.method == Method.GET
             remoteResponse = executeUpstreamStream(
@@ -369,35 +365,36 @@ class LocalBridgeServer(
                 method = session.method,
                 userAgent = PackageInjectionEngine.PS4_USER_AGENT,
                 rangeHeader = rangeHeader ?: if (forcedRangeZero) "bytes=0-" else null,
-                refererUrl = refererUrl
+                refererUrl = refererUrl,
+                originUrlForCookies = originPkgUrl
             )
         }
 
-        if (!isAcceptablePkgResponse(remoteResponse)) {
+        if (!remoteResponse.isSuccessful) {
             val code = remoteResponse.code
             val msg = remoteResponse.message
-            val isHtml = isHtmlResponse(remoteResponse)
             val serverHdr = remoteResponse.header("Server").orEmpty()
             val cfRay = remoteResponse.header("CF-Ray").orEmpty()
             remoteResponse.close()
-            fileWarn("Stream [$catalogIndex] rejeitado: HTTP $code ($msg) html=$isHtml [server=$serverHdr cf=$cfRay]")
-            val status = if (isHtml || code < 400) {
-                BAD_GATEWAY_STATUS
-            } else {
-                Response.Status.lookup(code)
-                    ?: object : Response.IStatus {
-                        override fun getRequestStatus(): Int = code
-                        override fun getDescription(): String = msg
-                    }
-            }
-            val errMsg = if (isHtml) {
-                "Servidor remoto retornou página HTML em vez do arquivo PKG."
-            } else {
-                "Erro remoto: HTTP $code"
-            }
+            fileWarn("Servidor remoto retornou HTTP $code ($msg) no stream [$catalogIndex] [server=$serverHdr cf=$cfRay]")
+            val status = Response.Status.lookup(code)
+                ?: object : Response.IStatus {
+                    override fun getRequestStatus(): Int = code
+                    override fun getDescription(): String = msg
+                }
             return addCors(
                 session,
-                newFixedLengthResponse(status, "text/plain", errMsg)
+                newFixedLengthResponse(status, "text/plain", "Erro remoto: HTTP $code")
+            )
+        }
+
+        val contentType = remoteResponse.header("Content-Type") ?: "application/octet-stream"
+        if (contentType.lowercase().contains("text/html")) {
+            remoteResponse.close()
+            fileWarn("Servidor remoto respondeu HTML (text/html) ao invés de PKG no stream [$catalogIndex]")
+            return addCors(
+                session,
+                newFixedLengthResponse(BAD_GATEWAY_STATUS, "text/plain", "Servidor remoto retornou página HTML.")
             )
         }
 
@@ -418,14 +415,6 @@ class LocalBridgeServer(
         } else {
             responseBody.contentLength()
         }
-        val rawContentType = remoteResponse.header("Content-Type")?.trim().orEmpty()
-        val contentType = if (rawContentType.isBlank() ||
-            rawContentType.startsWith("text/", ignoreCase = true)
-        ) {
-            "application/octet-stream"
-        } else {
-            rawContentType
-        }
         val contentRange = if (forcedRangeZero) null else rawContentRange
         val status = if (!forcedRangeZero && remoteResponse.code == 206) Response.Status.PARTIAL_CONTENT else Response.Status.OK
 
@@ -443,22 +432,19 @@ class LocalBridgeServer(
             } else {
                 newFixedLengthResponse(status, contentType, "")
             }
+        } else if (contentLength >= 0L) {
+            newFixedLengthResponse(
+                status,
+                contentType,
+                ClosingStream(responseBody.byteStream(), remoteResponse),
+                contentLength
+            )
         } else {
-            val stream = ClosingStream(responseBody.byteStream(), remoteResponse)
-            if (contentLength >= 0L) {
-                newFixedLengthResponse(
-                    status,
-                    contentType,
-                    stream,
-                    contentLength
-                )
-            } else {
-                newChunkedResponse(
-                    status,
-                    contentType,
-                    stream
-                )
-            }
+            newChunkedResponse(
+                status,
+                contentType,
+                ClosingStream(responseBody.byteStream(), remoteResponse)
+            )
         }
 
         response.addHeader("Accept-Ranges", "bytes")
