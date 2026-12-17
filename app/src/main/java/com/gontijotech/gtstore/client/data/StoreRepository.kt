@@ -292,7 +292,12 @@ class StoreRepository(private val context: Context) {
                         iconFile = obj.optString("iconFile").trim().takeIf { it.isNotBlank() } ?: basePkg.iconFile,
                         gameName = obj.optString("gameName").trim().takeIf { it.isNotBlank() } ?: basePkg.gameName,
                         region = obj.optString("region").trim().takeIf { it.isNotBlank() } ?: basePkg.region,
-                        versionLabel = obj.optString("versionLabel").trim().takeIf { it.isNotBlank() } ?: basePkg.versionLabel
+                        versionLabel = obj.optString("versionLabel").trim().takeIf { it.isNotBlank() } ?: basePkg.versionLabel,
+                        variantSignature = obj.optString("variantSignature").trim().takeIf { it.isNotBlank() } ?: basePkg.variantSignature,
+                        packageKey = obj.optString("packageKey")
+                            .ifBlank { obj.optString("stableId") }
+                            .trim()
+                            .takeIf { it.isNotBlank() } ?: basePkg.packageKey
                     )
                 }
             } catch (err: UnauthorizedLicenseException) {
@@ -382,7 +387,9 @@ class StoreRepository(private val context: Context) {
             iconFile = obj.optString("iconFile").trim(),
             gameName = obj.optString("gameName").trim(),
             region = obj.optString("region").trim(),
-            versionLabel = obj.optString("versionLabel").trim()
+            versionLabel = obj.optString("versionLabel").trim(),
+            variantSignature = obj.optString("variantSignature").trim(),
+            packageKey = obj.optString("packageKey").ifBlank { obj.optString("stableId") }.trim()
         )
     }
 }
