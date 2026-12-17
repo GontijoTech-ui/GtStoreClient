@@ -31,7 +31,9 @@ data class StorePackage(
     val iconFile: String = "",
     val gameName: String = "",
     val region: String = "",
-    val versionLabel: String = ""
+    val versionLabel: String = "",
+    val variantSignature: String = "",
+    val packageKey: String = ""
 ) {
     fun resolveIndex(): Int = when {
         catalogIndex > 0 -> catalogIndex
@@ -90,6 +92,21 @@ data class StorePackage(
         cusaRegex.find(versionLabel)?.let { return it.value.uppercase() }
         cusaRegex.find(title)?.let { return it.value.uppercase() }
         return ""
+    }
+
+    /**
+     * Para abas de região/CUSA, prioriza o CUSA do bloco de versão (versionLabel)
+     * para manter DLCs cross-region dentro da mesma aba do Game Base.
+     */
+    fun extractVersionBlockCusa(): String {
+        val cusaRegex = Regex("""CUSA\d{5}""", RegexOption.IGNORE_CASE)
+        cusaRegex.find(versionLabel)?.let { return it.value.uppercase() }
+        return extractCusa()
+    }
+
+    fun hasExplicitGameName(): Boolean {
+        val cleaned = CatalogBuilder.cleanGameTitle(gameName)
+        return cleaned.isNotBlank() && !CatalogBuilder.isGenericGameName(cleaned)
     }
 
     fun resolveGameName(): String = CatalogBuilder.resolveGameName(gameName, title)
@@ -158,15 +175,47 @@ data class CatalogCounters(
 object CatalogBuilder {
     private val DIACRITICS_REGEX = Regex("""\p{Mn}+""")
     private val NON_ALNUM_REGEX = Regex("""[^a-z0-9]+""")
-    private val BRACKETS_REGEX = Regex("""\[.*?]|\(.*?\)|「.*?」""")
     private val SPECIAL_GLYPHS_REGEX = Regex("""[\uF000-\uF8FF™®©]""")
-    private val EDITION_SUFFIX_REGEX = Regex(
-        """\b(UPDATE|PATCH|DLC|DELUXE|GOLD|EDITION|SEASON PASS|ADD-?ON|REMAKE|THE DEFINITIVE EDITION)\b.*""",
+    private val META_SQUARE_BRACKETS_REGEX = Regex(
+        """\[(?:UPDATE|PATCH|DLC|PS4|PKG|ISO|FPKG|BACKPORT|FIX|CUSA\d{5}|USA|EUR|EU|US|PT[-_]?BR|JPN|JP|ASIA|v\d[^\]]*)[^\]]*]""",
         RegexOption.IGNORE_CASE
     )
-    private val SEPARATORS_REGEX = Regex("""[-_:"]""")
+    private val META_PARENS_REGEX = Regex(
+        """\((?:PS4|PKG|ISO|FPKG|CUSA\d{5}|USA|EUR|EU|US|PT[-_]?BR|JPN|JP|ASIA)\)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val DOWNLOAD_PREFIX_REGEX = Regex("""^download\s+""", RegexOption.IGNORE_CASE)
+    private val SITE_SUFFIX_REGEX = Regex(
+        """\s*[-|]\s*(?:superpsx(?:\.com)?|download(?:\s+links)?)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TRAILING_NOISE_REGEX = Regex(
+        """(?:\s+(?:PS4|PKG|FPKG|ISO|FREE\s+DOWNLOAD|DOWNLOAD))+\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val GENERIC_BRACKETS_REGEX = Regex("""\[.*?]|\(.*?\)|「.*?」""")
     private val NUMERAL_TOKEN_REGEX = Regex("""^(?:\d+|i{1,3}|iv|v|vi{0,3}|ix|x)$""")
     private val MULTI_SPACE_REGEX = Regex("""\s{2,}""")
+
+    private val GENERIC_GAME_NAMES = setOf(
+        "download",
+        "download links",
+        "downloads",
+        "links",
+        "superpsx",
+        "superpsx com",
+        "ps4",
+        "pkg",
+        "ps4 pkg",
+        "ps4 games",
+        "versao unica",
+        "post direto",
+        "arquivo ps4",
+        "sem titulo",
+        "jogo ps4",
+        "game",
+        "base"
+    )
 
     private val STOP_WORDS = setOf("of", "the", "and", "for", "in", "on", "at", "to", "a", "de", "do", "da", "e")
 
@@ -207,18 +256,41 @@ object CatalogBuilder {
     )
 
     fun cleanGameTitle(raw: String): String {
-        val cleaned = raw
-            .replace(BRACKETS_REGEX, " ")
+        val s = raw.trim()
+        if (s.isBlank()) return ""
+        return s
             .replace(SPECIAL_GLYPHS_REGEX, " ")
-            .replace(Regex("""\s+(?:PS4|PKG)\s*$""", RegexOption.IGNORE_CASE), " ")
+            .replace(DOWNLOAD_PREFIX_REGEX, "")
+            .replace(SITE_SUFFIX_REGEX, "")
+            .replace(META_SQUARE_BRACKETS_REGEX, " ")
+            .replace(META_PARENS_REGEX, " ")
+            .replace(GENERIC_BRACKETS_REGEX, " ")
+            .replace(TRAILING_NOISE_REGEX, " ")
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
-        return cleaned
+            .trim('-', '|', ':')
+            .trim()
+    }
+
+    fun normalizedGameKey(raw: String): String {
+        val cleaned = cleanGameTitle(raw).ifBlank { raw.trim() }
+        if (cleaned.isBlank()) return ""
+        val decomposed = Normalizer.normalize(cleaned, Normalizer.Form.NFD)
+        return DIACRITICS_REGEX.replace(decomposed, "")
+            .lowercase(Locale.ROOT)
+            .replace(NON_ALNUM_REGEX, " ")
+            .trim()
+    }
+
+    fun isGenericGameName(raw: String): Boolean {
+        val norm = normalizedGameKey(raw)
+        if (norm.length < 2) return true
+        return norm in GENERIC_GAME_NAMES
     }
 
     fun resolveGameName(explicitGameName: String, title: String): String {
         val cleanExplicit = cleanGameTitle(explicitGameName)
-        if (cleanExplicit.isNotBlank()) return cleanExplicit
+        if (cleanExplicit.isNotBlank() && !isGenericGameName(cleanExplicit)) return cleanExplicit
         val fromTitle = cleanGameTitle(title)
         return fromTitle.ifBlank { title.trim().ifBlank { "Jogo PS4" } }
     }
@@ -304,31 +376,20 @@ object CatalogBuilder {
     }
 
     fun getGameFamilyKey(pkg: StorePackage): String {
-        val preferredRaw = pkg.gameName.ifBlank { pkg.title }
-        val clean = preferredRaw.uppercase()
-            .replace(BRACKETS_REGEX, " ")
-            .replace(SPECIAL_GLYPHS_REGEX, " ")
-            .replace(EDITION_SUFFIX_REGEX, "")
-            .replace(SEPARATORS_REGEX, " ")
-            .replace(MULTI_SPACE_REGEX, " ")
-            .trim()
-
-        return when {
-            clean.contains("RESIDENT EVIL 7") || clean.contains("BIOHAZARD 7") -> "RESIDENT_EVIL_7"
-            clean.contains("RESIDENT EVIL 2") -> "RESIDENT_EVIL_2"
-            clean.contains("GOD OF WAR RAGNAR") -> "GOD_OF_WAR_RAGNAROK"
-            clean.contains("GOD OF WAR") && !clean.contains("III") -> "GOD_OF_WAR_2018"
-            clean.contains("THE LAST OF US PART II") || clean.contains("THE LAST OF US PART 2") -> "THE_LAST_OF_US_PART_2"
-            clean.contains("FALLOUT 4") -> "FALLOUT_4"
-            clean.contains("MODERN WARFARE III") -> "COD_MW_3"
-            clean.contains("MODERN WARFARE II") -> "COD_MW_2"
-            clean.contains("CALL OF DUTY WWII") -> "COD_WWII"
-            clean.contains("HITMAN") -> "HITMAN_1"
-            clean.contains("ARK SURVIVAL") -> "ARK_SURVIVAL_EVOLVED"
-            clean.contains("UNCHARTED 4") -> "UNCHARTED_4"
-            clean.length >= 3 -> clean
-            else -> pkg.extractCusa().ifBlank { "PKG_${pkg.resolveIndex()}" }
+        val cleanExplicit = cleanGameTitle(pkg.gameName)
+        if (cleanExplicit.isNotBlank() && !isGenericGameName(cleanExplicit)) {
+            val normExplicit = normalizedGameKey(cleanExplicit)
+            if (normExplicit.isNotBlank()) {
+                return "GAME::$normExplicit"
+            }
         }
+
+        // Fallback apenas para itens legados sem gameName válido
+        val normTitle = normalizedGameKey(cleanGameTitle(pkg.title))
+        if (normTitle.length >= 2) {
+            return "TITLE::$normTitle"
+        }
+        return pkg.extractCusa().ifBlank { "PKG_${pkg.resolveIndex()}" }
     }
 
     fun normalizeSearchText(str: String): String {
@@ -411,7 +472,7 @@ object CatalogBuilder {
         for (item in packages) {
             if (item.resolvePackageKind() != PackageKind.GAME) continue
             val famKey = getGameFamilyKey(item)
-            val cusa = item.extractCusa()
+            val cusa = item.extractVersionBlockCusa()
             val idx = item.resolveIndex()
             val rawTitle = item.title
             val cleanTitle = item.resolveGameName()
@@ -477,14 +538,15 @@ object CatalogBuilder {
             val kind = extra.resolvePackageKind()
             if (kind == PackageKind.GAME) continue
             val extraFam = getGameFamilyKey(extra)
-            val extraCusa = extra.extractCusa()
+            val extraCusa = extra.extractVersionBlockCusa()
             val extraContentId = extra.contentId.uppercase().trim()
             val extraIdx = extra.resolveIndex()
             val extraReg = extra.resolveRegion()
             val extraRegWeight = regionSortWeight(extraReg)
 
             var parent = catalogMap[extraFam]
-            if (parent == null) {
+            // Nunca mistura itens com gameName explícito em outro card via CUSA/Content-ID
+            if (parent == null && !extra.hasExplicitGameName()) {
                 for (candidate in catalogMap.values) {
                     if (extraCusa.isNotBlank() && extraCusa in candidate.cusaBestRegionWeight) {
                         parent = candidate
@@ -554,11 +616,19 @@ object CatalogBuilder {
     }
 
     private fun getRelatedPackagesList(game: CatalogGame, allPackages: List<StorePackage>): List<StorePackage> {
+        val gameHasExplicitKey = game.key.startsWith("GAME::")
         return allPackages.filter { pkg ->
+            val pkgFam = getGameFamilyKey(pkg)
+            if (pkg.hasExplicitGameName() && gameHasExplicitKey) {
+                return@filter pkgFam == game.key
+            }
+
             val idx = pkg.resolveIndex()
             if (idx > 0 && idx in game.associatedIds) return@filter true
-            if (getGameFamilyKey(pkg) == game.key) return@filter true
-            val cusa = pkg.extractCusa()
+            if (pkgFam == game.key) return@filter true
+            if (pkg.hasExplicitGameName()) return@filter false
+
+            val cusa = pkg.extractVersionBlockCusa()
             if (cusa.isNotBlank() && cusa in game.associatedCusas) return@filter true
             val cid = pkg.contentId.uppercase().trim()
             if (cid.isNotBlank() && (cid in game.associatedContentIds || game.associatedCusas.any {
@@ -575,8 +645,9 @@ object CatalogBuilder {
         return items.sortedWith(
             compareBy<StorePackage>(
                 { regionSortWeight(it.resolveRegion()) },
-                { it.extractCusa() },
+                { it.extractVersionBlockCusa() },
                 { it.version },
+                { it.variantSignature },
                 { it.title.lowercase() },
                 { it.resolveIndex() }
             )
@@ -598,14 +669,14 @@ object CatalogBuilder {
 
         val byRegionCusa = related.groupBy { pkg ->
             val reg = pkg.resolveRegion()
-            val cusa = pkg.extractCusa()
+            val cusa = pkg.extractVersionBlockCusa()
             if (cusa.isNotBlank()) "$reg|$cusa" else "$reg|NO_CUSA"
         }
 
         return byRegionCusa.map { (regKey, regItems) ->
             val first = regItems.first()
             val reg = first.resolveRegion()
-            val cusa = first.extractCusa()
+            val cusa = regKey.substringAfter('|', "").takeIf { it != "NO_CUSA" }.orEmpty()
             val label = if (cusa.isNotBlank()) "$reg • $cusa" else reg
             val grouped = mapOf(
                 PackageKind.GAME to sortPackagesWithinKind(regItems.filter { it.resolvePackageKind() == PackageKind.GAME }),
