@@ -36,6 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -124,9 +125,25 @@ object OnDemandLinkRenewer {
         data class Unavailable(val reason: String) : MochaPrecheck()
     }
 
+    private data class AkiraFolderEntry(
+        val id: String,
+        val fileName: String,
+        val isPkg: Boolean
+    )
+
     private sealed class AkiraPrecheck {
-        object SingleFile : AkiraPrecheck()
-        object Folder : AkiraPrecheck()
+        data class SingleFile(
+            val fileName: String,
+            val isPkg: Boolean
+        ) : AkiraPrecheck()
+
+        data class Folder(
+            val folderName: String,
+            val totalFiles: Int,
+            val pkgEntries: List<AkiraFolderEntry>,
+            val skippedNonPkgCount: Int
+        ) : AkiraPrecheck()
+
         data class Unavailable(val reason: String) : AkiraPrecheck()
     }
 
@@ -230,7 +247,7 @@ object OnDemandLinkRenewer {
 
         row.akiraUrl?.let { akUrl ->
             logInfo(context, "Tentando AkiraBox: $akUrl")
-            val res = resolveAkira(context, akUrl, originUrl)
+            val res = resolveAkira(context, akUrl, originUrl, req)
             if (res.success) return res
             if (res.error.isNotBlank()) lastError = res.error
         }
@@ -552,32 +569,42 @@ object OnDemandLinkRenewer {
         }
     }
 
-    private fun pickBestFolderEntry(
-        entries: List<FilekeeperResolver.FolderFileEntry>,
-        req: RenewRequest
-    ): FilekeeperResolver.FolderFileEntry? {
-        if (entries.isEmpty()) return null
+    private fun scoreFolderEntryName(fileName: String, req: RenewRequest): Int {
         val wantedFile = req.fileName.trim().lowercase()
         val wantedCusa = req.cusa.trim().lowercase()
         val wantedType = req.type.trim().uppercase()
         val wantedVer = req.version.trim().lowercase().removePrefix("v")
 
-        return entries.maxByOrNull { entry ->
-            val lower = entry.fileName.lowercase()
-            var score = 0
-            if (wantedFile.isNotBlank() && lower == wantedFile) score += 100
-            if (wantedFile.isNotBlank() && lower.contains(wantedFile.substringBeforeLast('.'))) score += 60
-            if (wantedCusa.isNotBlank() && lower.contains(wantedCusa)) score += 35
-            if (wantedVer.isNotBlank() && lower.contains(wantedVer)) score += 20
-            val isUpdate = lower.contains("-a010") || lower.contains("update") || lower.contains("patch")
-            val isDlc = lower.contains("dlc") || lower.contains("unlocker")
-            when (wantedType) {
-                "UPDATE" -> if (isUpdate) score += 30 else score -= 20
-                "DLC" -> if (isDlc) score += 30 else score -= 20
-                else -> if (!isUpdate && !isDlc) score += 30 else score -= 20
-            }
-            score
+        val lower = fileName.lowercase()
+        var score = 0
+        if (wantedFile.isNotBlank() && lower == wantedFile) score += 100
+        if (wantedFile.isNotBlank() && lower.contains(wantedFile.substringBeforeLast('.'))) score += 60
+        if (wantedCusa.isNotBlank() && lower.contains(wantedCusa)) score += 35
+        if (wantedVer.isNotBlank() && lower.contains(wantedVer)) score += 20
+        val isUpdate = lower.contains("-a010") || lower.contains("update") || lower.contains("patch")
+        val isDlc = lower.contains("dlc") || lower.contains("unlocker")
+        when (wantedType) {
+            "UPDATE" -> if (isUpdate) score += 30 else score -= 20
+            "DLC" -> if (isDlc) score += 30 else score -= 20
+            else -> if (!isUpdate && !isDlc) score += 30 else score -= 20
         }
+        return score
+    }
+
+    private fun pickBestFolderEntry(
+        entries: List<FilekeeperResolver.FolderFileEntry>,
+        req: RenewRequest
+    ): FilekeeperResolver.FolderFileEntry? {
+        if (entries.isEmpty()) return null
+        return entries.maxByOrNull { scoreFolderEntryName(it.fileName, req) }
+    }
+
+    private fun pickBestAkiraFolderEntry(
+        entries: List<AkiraFolderEntry>,
+        req: RenewRequest
+    ): AkiraFolderEntry? {
+        if (entries.isEmpty()) return null
+        return entries.maxByOrNull { scoreFolderEntryName(it.fileName, req) }
     }
 
     // ==================== RESOLVEDOR 2: VIKINGFILE ====================
@@ -603,13 +630,81 @@ object OnDemandLinkRenewer {
     private suspend fun resolveAkira(
         context: Context,
         akiraUrl: String,
-        originUrl: String
+        originUrl: String,
+        req: RenewRequest
     ): RenewResult {
         val check = inspectAkiraShare(akiraUrl)
-        if (check is AkiraPrecheck.Unavailable) {
-            return RenewResult(success = false, error = "AkiraBox indisponível (${check.reason})")
+        return when (check) {
+            is AkiraPrecheck.Unavailable -> {
+                RenewResult(success = false, error = "AkiraBox indisponível (${check.reason})")
+            }
+            is AkiraPrecheck.SingleFile -> {
+                if (!check.isPkg) {
+                    RenewResult(success = false, error = "AkiraBox não é PKG (${check.fileName})")
+                } else {
+                    resolveAkiraInWebView(
+                        context = context,
+                        akiraUrl = akiraUrl,
+                        originUrl = originUrl,
+                        fallbackFileName = check.fileName.ifBlank { req.fileName }
+                    )
+                }
+            }
+            is AkiraPrecheck.Folder -> {
+                val matched = pickBestAkiraFolderEntry(check.pkgEntries, req)
+                    ?: return RenewResult(
+                        success = false,
+                        error = "Arquivo PKG não encontrado na pasta AkiraBox (${check.folderName})."
+                    )
+                val entryUrl = "https://akirabox.to/${matched.id}/file"
+                logInfo(context, "Pasta AkiraBox '${check.folderName}' -> selecionado '${matched.fileName}'")
+                resolveAkiraInWebView(
+                    context = context,
+                    akiraUrl = entryUrl,
+                    originUrl = akiraUrl,
+                    fallbackFileName = matched.fileName
+                )
+            }
+            null -> resolveAkiraInWebView(context, akiraUrl, originUrl, req.fileName)
         }
-        return resolveAkiraInWebView(context, akiraUrl, originUrl)
+    }
+
+    private fun extractJsonSegmentAfter(
+        text: String,
+        prefix: String,
+        openCh: Char,
+        closeCh: Char
+    ): String? {
+        val startIdx = text.indexOf(prefix)
+        if (startIdx < 0) return null
+        val jsonStart = startIdx + prefix.length - 1
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in jsonStart until text.length) {
+            val ch = text[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (ch == '\\') {
+                escaped = true
+                continue
+            }
+            if (ch == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                if (ch == openCh) {
+                    depth++
+                } else if (ch == closeCh) {
+                    depth--
+                    if (depth == 0) return text.substring(jsonStart, i + 1)
+                }
+            }
+        }
+        return null
     }
 
     private suspend fun inspectAkiraShare(akiraUrl: String): AkiraPrecheck? = withContext(Dispatchers.IO) {
@@ -621,29 +716,95 @@ object OnDemandLinkRenewer {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", BROWSER_USER_AGENT)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
             }
-            try {
+            val html: String = try {
                 val code = conn.responseCode
-                if (code == 404 || code == 410) return@withContext AkiraPrecheck.Unavailable("HTTP $code")
+                if (code in 400..499) {
+                    return@withContext AkiraPrecheck.Unavailable("HTTP $code")
+                }
                 if (code !in 200..299) return@withContext null
-                val html = conn.inputStream.bufferedReader().use { it.readText() }
-                val lower = html.lowercase()
-                if (lower.contains("this file is unavailable") ||
-                    lower.contains("has been deleted") ||
-                    lower.contains("file not found") ||
-                    lower.contains("file does not exist")
-                ) {
-                    return@withContext AkiraPrecheck.Unavailable("arquivo removido")
-                }
-                if (lower.contains("\"password\":true") || lower.contains("enter password to access")) {
-                    return@withContext AkiraPrecheck.Unavailable("protegido por senha")
-                }
-                if (Regex("\"items\"\\s*:\\s*\\[\\s*\\{").containsMatchIn(html)) return@withContext AkiraPrecheck.Folder
-                if (Regex("\"file\"\\s*:\\s*\\{").containsMatchIn(html)) return@withContext AkiraPrecheck.SingleFile
-                null
+                conn.inputStream.bufferedReader().use { it.readText() }
             } finally {
                 conn.disconnect()
             }
+
+            val normalized = html.replace("\\\"", "\"")
+            val lowerNorm = normalized.lowercase()
+            if (lowerNorm.contains("\"password\":true") || lowerNorm.contains("enter password to access")) {
+                return@withContext AkiraPrecheck.Unavailable("protegido por senha")
+            }
+
+            val itemsJson = extractJsonSegmentAfter(normalized, "\"items\":[", '[', ']')
+            if (!itemsJson.isNullOrBlank()) {
+                val arr = runCatching { JSONArray(itemsJson) }.getOrNull()
+                if (arr != null) {
+                    val entries = ArrayList<AkiraFolderEntry>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val kind = obj.optString("kind", "file").trim()
+                        if (kind.equals("folder", ignoreCase = true)) continue
+                        val id = obj.optString("id", "").trim()
+                        val rawName = obj.optString("name", "").trim()
+                        val ext = obj.optString("extension", "").trim().trimStart('.')
+                        if (id.isBlank() || rawName.isBlank()) continue
+                        val fullName = if (ext.isNotBlank() && !rawName.endsWith(".$ext", ignoreCase = true)) {
+                            "$rawName.$ext"
+                        } else {
+                            rawName
+                        }
+                        val isPkg = fullName.lowercase().endsWith(".pkg")
+                        entries.add(AkiraFolderEntry(id = id, fileName = fullName, isPkg = isPkg))
+                    }
+                    val pkgEntries = entries.filter { it.isPkg }
+                    val rawTitle = runCatching { Jsoup.parse(html).title() }.getOrDefault("").trim()
+                    val folderName = rawTitle
+                        .replace(Regex("\\s*[-|]\\s*Akirabox.*$", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                        .ifBlank { "Pasta Akirabox" }
+                    return@withContext AkiraPrecheck.Folder(
+                        folderName = folderName,
+                        totalFiles = entries.size,
+                        pkgEntries = pkgEntries,
+                        skippedNonPkgCount = (entries.size - pkgEntries.size).coerceAtLeast(0)
+                    )
+                }
+            }
+
+            val fileJson = extractJsonSegmentAfter(normalized, "\"file\":{", '{', '}')
+            if (!fileJson.isNullOrBlank()) {
+                val obj = runCatching { JSONObject(fileJson) }.getOrNull()
+                if (obj != null) {
+                    val rawName = obj.optString("name", "").trim()
+                    val ext = obj.optString("extension", "").trim().trimStart('.')
+                    val fullName = when {
+                        rawName.isBlank() -> ""
+                        ext.isNotBlank() && !rawName.endsWith(".$ext", ignoreCase = true) -> "$rawName.$ext"
+                        else -> rawName
+                    }
+                    val isPkg = fullName.isBlank() || !FilekeeperResolver.hasNonPkgExtension(fullName)
+                    return@withContext AkiraPrecheck.SingleFile(fileName = fullName, isPkg = isPkg)
+                }
+            }
+
+            val doc = runCatching { Jsoup.parse(html) }.getOrNull()
+            val titleLower = doc?.title()?.lowercase().orEmpty()
+            val bodyLower = doc?.body()?.text()?.lowercase().orEmpty()
+            if (titleLower == "not found" ||
+                titleLower.contains("404") ||
+                titleLower.contains("file not found") ||
+                titleLower.contains("page not found") ||
+                titleLower.contains("not found - akira") ||
+                titleLower.contains("not found | akira") ||
+                bodyLower.contains("this file is unavailable") ||
+                bodyLower.contains("file was removed") ||
+                bodyLower.contains("has been deleted") ||
+                bodyLower.contains("this folder is unavailable") ||
+                bodyLower.contains("file does not exist")
+            ) {
+                return@withContext AkiraPrecheck.Unavailable("link indisponível")
+            }
+            null
         } catch (_: Exception) {
             null
         }
@@ -1183,12 +1344,14 @@ object OnDemandLinkRenewer {
     private suspend fun resolveAkiraInWebView(
         context: Context,
         akiraUrl: String,
-        originUrl: String
+        originUrl: String,
+        fallbackFileName: String = "download.pkg"
     ): RenewResult = runHosterWebViewSession(
         context = context,
         targetUrl = akiraUrl,
         originUrl = originUrl,
-        hostLabel = "AkiraBox"
+        hostLabel = "AkiraBox",
+        fallbackName = fallbackFileName.ifBlank { "download.pkg" }
     ) { webView, outcomeDeferred, pageLoading, completeDownload ->
         var elapsed = 0L
         var clickedReadyOnce = false
